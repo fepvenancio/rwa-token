@@ -5117,6 +5117,8 @@ The owner's word to go on. No contract changes in this step.
 
 **The audit package before a tag (2026-11-23).** As on the other line: `SECURITY.md` lists `Gated4626Adapter` and `LienVault` in scope, gains four entries in §3 and a new §8 with the questions that are counsel's. The tag is the owner's.
 
+**CI on both lines (2026-11-23).** A review found that the `paris` line had no reproducible build in CI: the step ran only on pull requests into `main`, a push to `paris` ran nothing, and the script's memory fix had never been carried over, so a tag on `paris` could have failed in `release.yml`. The workflow file, identical on both lines, now runs on pushes to `main` or `paris` and builds reproducibly on pull requests into either; the job's name says so. On this line the script gains the 4 GB heap the other line's has; the two scripts are identical again. `SECURITY.md` and the README say what CI runs, and the interfaces row names the last re-pin, 2026-11-13.
+
 **E7 on this line (2026-11-20).** The two commits were carried from the other line by cherry-pick. One change in code: `LienVault` holds this line's storage reentrancy guard, where the other line's is transient, and the test names that guard's error. The test counts and the benchmark figures in the E7 sections above are the other line's. On this line `npx hardhat test`: 2395 passing (2164 solidity, 231 nodejs), and 2396 (2164, 232) with the reconciler fix. Typecheck, Solhint and `forge fmt` clean, Slither 0 results, and the new Halmos property passes. Not run on this line: the benchmark, the reproducible build and the other Halmos suites.
 
 ### Interfaces this would reopen
