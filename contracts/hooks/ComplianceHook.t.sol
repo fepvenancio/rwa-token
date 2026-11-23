@@ -655,6 +655,21 @@ contract ComplianceHookUnit_OnInstall is ComplianceHookUnitTest {
     _hook.onInstall(_token, _previous, abi.encode(_one(_rogue)));
   }
 
+  /// @dev An installation checks every rule, the kept list too: a rule revoked since it was listed does not go live again
+  function test_WhenTheDataIsEmptyAndAHeldRuleIsNoLongerAttested_ItReverts() external {
+    IComplianceRule _a = _newRule('a', false);
+    IComplianceRule _b = _newRule('b', false);
+    _install(_two(_a, _b));
+    vm.mockCall(
+      _registry,
+      abi.encodeCall(IPolicyRegistry.isAttested, (address(_b), IPolicyRegistry.AttestKind.RULE)),
+      abi.encode(false)
+    );
+    vm.expectRevert(abi.encodeWithSelector(IComplianceHook.ComplianceHook_NotAttested.selector, address(_b)));
+    vm.prank(_token);
+    _hook.onInstall(_token, _previous, '');
+  }
+
   /// @dev Empty data keeps the list the hook already holds for the token, and each rule in it is still told
   function test_WhenTheDataIsEmpty_ItKeepsTheListAndTellsEveryRule() external {
     IComplianceRule _a = _newRule('a', false);

@@ -1386,6 +1386,19 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertApproxEqAbs(_vault.feesOwed(), 15e6, 1);
   }
 
+  /// @dev With nothing owed, or no idle money to pay from, a collection moves nothing and announces nothing
+  function test_WithNothingToPayACollectionMovesNothingAndEmitsNothing() external {
+    _charge();
+    vm.expectCall(address(_asset), abi.encodeWithSelector(IERC20.transferFrom.selector), 0);
+    vm.recordLogs();
+    _vault.collectFees();
+    Vm.Log[] memory _logs = vm.getRecordedLogs();
+    for (uint256 _i; _i < _logs.length; ++_i) {
+      assertTrue(_logs[_i].topics[0] != IGated4626Vault.FeesCollected.selector);
+    }
+    assertEq(_vault.feesOwed(), 0);
+  }
+
   function test_WithNoModelNothingIsCollected() external {
     vm.expectRevert(IGated4626Vault.Gated4626Vault_NoFeeModel.selector);
     _vault.collectFees();
