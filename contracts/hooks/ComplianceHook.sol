@@ -77,7 +77,7 @@ contract ComplianceHook is ERC165, IComplianceHook {
    * @inheritdoc IERC8473Policy
    * @dev Non-empty `_data` is `abi.encode` of the token's ordered rule list, installed as `setRules` installs one, so a
    *      token is live with its policy in the call that installs the hook. Empty `_data` keeps the list the hook
-   *      already holds for the token. Every rule in the list is told, before a new list is stored, and one that refuses
+   *      already holds for the token. Every rule in the list is attested and then told, before a new list is stored, and one that refuses
    *      to go live reverts the installation. The list is configuration, not state derived from movements; a rule that keeps such state
    *      answers for it in its own `onInstall`
    */
@@ -93,12 +93,13 @@ contract ComplianceHook is ERC165, IComplianceHook {
     if (_length > MAX_RULES) revert ComplianceHook_TooManyRules(_length);
     // Every rule is told before a new list is stored. A rule may ask the previous policy which rules it held for the
     // token, and when the token installs the hook it already has, that previous policy is this hook: it must still
-    // answer with the list it held. A rule from the data is attested before it is called.
+    // answer with the list it held. Every rule is attested before it is called, a rule of the kept list too: an
+    // installation is where attestation is checked, so a rule revoked since it was listed does not go live again.
     // At most MAX_RULES (16) iterations; a rule that refuses must revert the installation (fail closed).
     // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
     for (uint256 _i; _i < _length; ++_i) {
       IComplianceRule _rule = _list[_i];
-      if (_replaces && !REGISTRY.isAttested(address(_rule), IPolicyRegistry.AttestKind.RULE)) {
+      if (!REGISTRY.isAttested(address(_rule), IPolicyRegistry.AttestKind.RULE)) {
         revert ComplianceHook_NotAttested(address(_rule));
       }
       _rule.onInstall(_token, _previousPolicy);

@@ -139,6 +139,10 @@ contract Gated4626Management is Gated4626Common {
     // View interfaces, compiled to STATICCALL: nothing re-enters before the write below.
     // aderyn-ignore-next-line(reentrancy-state-change)
     uint256 _assets = Math.min($.feesOwed, _asset.balanceOf(_portfolio));
+    // Nothing owed, or no idle money: nothing to move and nothing to announce. Someone who sends the portfolio money to
+    // make this non-zero only has the fees paid from it.
+    // slither-disable-next-line incorrect-equality
+    if (_assets == 0) return;
     // aderyn-ignore-next-line(reentrancy-state-change)
     address _recipient = IFeeModel(_feeModel).RECIPIENT();
     $.feesOwed -= _assets;
