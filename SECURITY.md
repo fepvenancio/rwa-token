@@ -255,7 +255,7 @@ Further limits recorded during review:
   `invariant_TheCountIsTheInvestorsAmongTheCountedAddresses`.
 - **A pause blocks mint as well.** Only FORCED movements pass: `forcedTransfer`, the issuer's `burn`, and the 7540 vault's `recoverRedeemRequest` and `recoverClaimable`. Enforcement during a pause is `forcedTransfer`
   to a quarantine account (holding an active credential the token's policy accepts, never address-frozen: the freeze on a receiver applies to FORCED), or
-  `burn`. So a stolen `BURNER_ROLE` key can destroy holdings while the token is paused, and the pause is no defence against it: revoke the role. The ERC-3643 reference token's agents can also mint while paused
+  `burn`. So a stolen `BURNER_ROLE` or `AGENT_ROLE` key can destroy or move holdings while the token is paused, and the pause is no defence against it: the guardian revokes the role, with no delay (`revokeRole` accepts it for `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`, and for no other role). The post-deploy check also refuses those roles on anything but a Safe of two signers or more. A stolen guardian key can take those roles from every token until the timelock grants them again, which stops minting and enforcement for the delay, as its pause stops transfers. The ERC-3643 reference token's agents can also mint while paused
   (checked 2026-10-23; the ERC-3643 text itself was not checked).
 - **`canTransfer` can say yes where the write reverts.** ERC-7943 forbids `canTransfer` to fail on a balance check, so an
   amount above the balance reads true when the hook accepts it and nothing is frozen on the sender, and the write reverts with the base's `ERC20InsufficientBalance`. While

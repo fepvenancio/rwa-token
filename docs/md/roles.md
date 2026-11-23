@@ -184,6 +184,7 @@ Every power the guardian has is a way to stop something or reduce it, and all of
 |---|---|---|---|
 | `pause()` | Each product | Every balance movement except FORCED ones. Each product has its own pause. | `unpause()`: main or recovery timelock |
 | `pause()` | `IntentExecutor`, `DvPExecutor`, `OrderSettlement` | The operator's submissions through that executor. | `unpause()`: main or recovery timelock |
+| `revokeRole(role, account)` | Each product | A holder of `MINTER_ROLE`, `BURNER_ROLE` or `AGENT_ROLE`. The pause does not stop a burner's burn or an agent's forced transfer, so this is what stops a stolen key of one. No other role. | Main timelock grants the role again |
 | `cancel(id)` | Main timelock | Any operation not yet executed, including one whose delay has passed. Holds `CANCELLER_ROLE`. | Governance schedules it again, or removes the right through [recovery](#recovery) |
 | `blockSubject(subject)` | `CredentialRegistry` | An address, under `CredentialRule`. It cannot send or receive. Only an enforcement move can take tokens out of it, a forced transfer or the burner's burn, and nothing can deliver tokens to it, not even a forced transfer. | `clearGuardianBlock`: main or recovery timelock |
 | `killAttester(id)` | `CredentialRegistry` | An attester. Every credential it wrote reads as exit-only: the holder can leave but not receive. | `reviveAttester`: main or recovery timelock |
@@ -193,7 +194,7 @@ Every power the guardian has is a way to stop something or reduce it, and all of
 | `revokePermission` | `GuardedAccount` | A call the account could make. | Main timelock, by `setPermission` |
 | `setMaxRate` | `Gated4626Vault` | How fast the counted value may rise: it may keep or lower the rate, to zero if it chooses. | Main timelock raises it |
 
-It cannot schedule or execute timelock operations, unpause, change a hook or a rule list, grant roles or upgrade. On the credential registry it cannot unblock, revive, add an attester or write a credential. It holds nothing on the recovery timelock, the policy registry, a fund or `ProxyDeployer`. A stolen guardian key can therefore halt the system and shut accounts out. It cannot take assets, mint shares or admit anyone. Stopping still costs something: a halt can last until a timelock acts, and a rate of zero or money brought back keeps a fund from counting or earning a gain until someone reverses it.
+It cannot schedule or execute timelock operations, unpause, change a hook or a rule list, grant roles, revoke any role but those three, or upgrade. On the credential registry it cannot unblock, revive, add an attester or write a credential. It holds nothing on the recovery timelock, the policy registry, a fund or `ProxyDeployer`. A stolen guardian key can therefore halt the system and shut accounts out. It cannot take assets, mint shares or admit anyone. Stopping still costs something: a halt can last until a timelock acts, and a rate of zero or money brought back keeps a fund from counting or earning a gain until someone reverses it.
 
 <a id="recovery"></a>
 ## The two timelocks and the recovery path
