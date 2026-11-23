@@ -577,3 +577,22 @@ describe("a product that does not make sense does not build", function () {
     });
   }
 });
+
+describe("a management fee on a coarse asset", async function () {
+  const connection = await network.create();
+  const { viem } = connection;
+
+  it("the check refuses a 4626 that charges a management fee on an asset with fewer than six decimals", async function () {
+    // Every count restarts the fee clock and the fee rounds down, so on cents a count every block pays nothing.
+    const cents = await viem.deployContract("MockAsset", [2]);
+    await assert.rejects(
+      deployProfile(connection, PROFILES["vault4626-invest"], { asset: cents.address }),
+      /the management fee of investFund is charged on an asset with 2 decimals, fewer than 6: a count every block keeps it from being paid/,
+    );
+  });
+
+  it("and accepts the same fund on an asset with six", async function () {
+    const dollars = await viem.deployContract("MockAsset", [6]);
+    await assertHandedOver(await deployProfile(connection, PROFILES["vault4626-invest"], { asset: dollars.address }));
+  });
+});
