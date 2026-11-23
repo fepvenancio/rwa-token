@@ -12,6 +12,7 @@
     "fmt:check": "forge fmt --check contracts",
     "lint:sol": "solhint --max-warnings 0 'contracts/**/*.sol'",
     "reconcile": "hardhat run scripts/reconcile.ts",
+    "smoke": "hardhat run scripts/smoke.ts",
     "slither": "forge clean && forge build --build-info --skip test 'contracts/test/**' && slither . --ignore-compile",
     "test": "hardhat test",
     "test:halmos": "halmos --forge-build-out forge-out --match-contract 'Halmos$' --solver-timeout-assertion 0",

@@ -201,8 +201,11 @@ async function stages(connection: NetworkConnection, profile: Profile) {
   const address = (w: typeof deployer) => w.account.address;
 
   // Deterministic calendar: everything below happens inside the settlement window (Mon 10:00 UTC onwards). A second
-  // fixture on the same connection is already past it.
-  if (BigInt(await networkHelpers.time.latest()) < MONDAY_10AM) await networkHelpers.time.increaseTo(MONDAY_10AM);
+  // fixture on the same connection is already past it. Only the simulated network has a clock to set: on a real node
+  // (the smoke command) the deployment runs at the node's own time, and nothing in it depends on the day.
+  if (connection.networkConfig.type === "edr-simulated" && BigInt(await networkHelpers.time.latest()) < MONDAY_10AM) {
+    await networkHelpers.time.increaseTo(MONDAY_10AM);
+  }
 
   // External to the stack: the vaults' asset.
   const asset = await viem.deployContract("MockAsset", [6]);

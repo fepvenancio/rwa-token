@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 import hardhatKeystore from "@nomicfoundation/hardhat-keystore";
 import hardhatToolboxViemPlugin from "@nomicfoundation/hardhat-toolbox-viem";
-import { defineConfig } from "hardhat/config";
+import { configVariable, defineConfig } from "hardhat/config";
 
 // One compiler setting for both profiles: tests run on exactly the bytecode that gets deployed.
 // No metadata hash: solc metadata includes each compile job's remappings, so with it the same source compiles to
@@ -26,6 +26,14 @@ export default defineConfig({
   networks: {
     // The deployment tests give each function its own key, and there are more of them than the default twenty.
     default: { type: "edr-simulated", accounts: { count: 24 } },
+    // A Besu node, named by the operator: the URL and the mnemonic are configuration variables, read from the keystore
+    // (`npx hardhat keystore set BESU_MNEMONIC`) or the environment, so neither is in this file. Read only when a
+    // command names this network. The smoke command takes 24 accounts; `check`, `reconcile` and a keeper take the first.
+    besu: {
+      type: "http",
+      url: configVariable("BESU_RPC_URL"),
+      accounts: { mnemonic: configVariable("BESU_MNEMONIC"), count: 24 },
+    },
   },
   solidity: {
     // Hardhat emits artifacts only for project sources; a governance test deploys OZ's own timelock by name.

@@ -5121,6 +5121,46 @@ The owner's word to go on. No contract changes in this step.
 
 **E7 on this line (2026-11-20).** The two commits were carried from the other line by cherry-pick. One change in code: `LienVault` holds this line's storage reentrancy guard, where the other line's is transient, and the test names that guard's error. The test counts and the benchmark figures in the E7 sections above are the other line's. On this line `npx hardhat test`: 2395 passing (2164 solidity, 231 nodejs), and 2396 (2164, 232) with the reconciler fix. Typecheck, Solhint and `forge fmt` clean, Slither 0 results, and the new Halmos property passes. Not run on this line: the benchmark, the reproducible build and the other Halmos suites.
 
+### A Besu network entry and a smoke run (proposed 2026-11-23; the entry and the command built, the Besu run dropped)
+
+The owner asked for a `besu` network in `hardhat.config.ts` and one run of deploy, check and reconcile against a local Besu node. `v0.3.0-paris` was tagged without it. This is the proposal; nothing below is built.
+
+**What was found first.**
+
+- The config has one network, the simulated one. `npm run check`, `npm run reconcile` and `npm run keeper` already take `--network <name>`, so an entry is all they need.
+- Hardhat's HTTP network takes `url`, `chainId` and `accounts` as keys, a mnemonic with a count, or `"remote"`, each of which may be a configuration variable read from the keystore or the environment.
+- Nothing deploys a profile outside the tests. The README's runbook is `hardhat ignition deploy` module by module. The test fixture runs the same modules in the same order, but it plays the council and the attester with test keys, takes 24 accounts, and moves the clock to a Monday years ahead, which only the simulated network can do.
+- This machine has no `besu` binary, and Docker is installed but not running.
+- A chain at the `paris` level has London and no Shanghai. The `main` build uses transient storage, so it cannot run there: this work is for the `paris` line only.
+
+**Proposed.**
+
+1. **The entry.** `besu: { type: "http", url, chainId, accounts }` with `BESU_RPC_URL`, `BESU_CHAIN_ID` and the accounts as configuration variables, so an operator keeps keys in `hardhat-keystore` (rule 8) and nothing is in the file. The same lines on both branches would be harmless, but only `paris` can use them, so `paris` only.
+2. **The smoke command**, `npm run smoke -- --network besu`: deploys one profile through the same Ignition modules as the fixture, in the same order, playing the council and the attester; writes the stack file an operator would keep; then runs the post-deploy check and the reconciler on it and exits non-zero on any line. It does what a test deployment does and no more: no dealing, no keeper, no time travel. The fixture's deployment sequence moves to a place both the tests and the command import, with the clock call left in the tests.
+3. **The local node, for the run only.** A genesis file under `ci/besu/` with London at block 0 and no later fork, one validator, no base fee, and the 24 accounts of the public Hardhat test mnemonic funded. Those keys are public test values, used for the smoke run and nothing else. The node's version is pinned, by digest if it is an image.
+4. **What it proves and what it does not.** That every contract of the profile deploys on a Besu node at the `paris` level inside its block gas limit and code-size limit, that Ignition's transactions are accepted with no gas price, and that the check and the reconciler read a real node. It measures no throughput and no state growth; step 0's Besu run is still not done.
+
+**Questions for the owner.**
+
+| | Question | Proposed |
+|---|---|---|
+| B1 | How is Besu run here? | The official image through Docker, pinned. The owner starts Docker, and allows the download. The alternative is a node the owner already runs, named by `BESU_RPC_URL`, with funded accounts |
+| B2 | Which consensus and settings for the smoke genesis? | QBFT with one validator, London only, zero base fee, the default 24 KB code limit. The operator's real settings stay the operator's |
+| B3 | Which profile does the smoke deploy? | `full`, the widest, and `PROFILE` chooses another |
+| B4 | A command in `scripts/`, or a node test that runs only when `BESU_RPC_URL` is set? | A command: an operator can run it against a staging chain too |
+| B5 | `paris` only? | Yes, for the reason above |
+| B6 | In CI? | Not now: it would add a container and several minutes to every pull request. A manual command, with its result recorded here |
+
+**Not known yet.** The Besu version to pin and the exact genesis keys for a London-only QBFT chain with no base fee are to be read from Besu's documentation before anything is written; they are not in this plan from memory.
+
+**As built, and where it stopped (2026-11-23).** The owner answered B1 to B6 as proposed, and then, with the code written, said not to add more for this and to call it done. So:
+
+- **Built:** the `besu` network in `hardhat.config.ts` (`BESU_RPC_URL` and `BESU_MNEMONIC` as configuration variables, 24 accounts), and `npm run smoke`, `smokeCommand` in `scripts/lib/smoke.ts`: one profile deployed, its stack file written, then `check` and `reconcile` on it; exit 0, 1 or 2 as the other commands.
+- **Smaller than proposed:** the command imports the test fixture's `deployProfile` in place of moving 400 lines out of the tests. The fixture sets the clock only on the simulated network now; nothing else in it changed.
+- **Tests:** three in `test/nodejs/smoke.test.ts`, written first and failing on the missing module: the `token` profile, the default profile, and the two refusals. `npx hardhat test`: 2403 passing (2168 solidity, 235 nodejs).
+- **Run over HTTP:** against a local `hardhat node` through the `besu` entry, the `token` profile deployed and both commands passed. That shows the command needs nothing only the simulated network has. It is not a Besu run.
+- **Not done, by the owner's word:** no genesis file, no pinned Besu, no run on a Besu node. Docker was not running on this machine. What was read from Besu's documentation for whoever does it: a London-only QBFT genesis takes `londonBlock: 0` and `zeroBaseFee: true`, each node starts with `--min-gas-price=0`, the code-size limit defaults to 24,576 bytes, and the current release was 26.11.1. B6 stands: not in CI.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5142,3 +5182,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 10. The control plane (E14): K1 to K4 answered as proposed on 2026-11-20, and built.
 11. `LienVault` (E7), the escrow: L1 to L6 answered as proposed on 2026-11-20, with two additions recorded above. Built, with its part, check, reconciler lines and page. Still counsel's: L1, the count of a fund with a statutory cap that lists the vault.
 12. Master and feeder (E6): the test found one gap, a class that deals while its master cannot price. M1 to M3 were answered as proposed on 2026-11-20, with four notes on the adapter. The profile, the check of the two credentials, the `accrue` keeper and the pages are built. Open: nothing for the owner.
+13. A Besu network entry and a smoke run (2026-11-23): the entry and `npm run smoke` are built; the run on a Besu node was dropped on the owner's word. Open: nothing.
