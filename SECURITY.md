@@ -38,10 +38,11 @@ In scope, all under `contracts/` (`.t.sol` files and `contracts/test/` are test 
 | Governance | `governance/PolicyRegistry`, `governance/GovernanceTimelock` (the main timelock: OZ `TimelockController` plus a revoke-`CANCELLER_ROLE`-only `RECOVERY_ROLE`) |
 | Settlement | `intents/IntentExecutor`, `intents/DvPExecutor` (neither is a proxy, and neither is attested: each token authorises an executor by granting it `EXECUTOR_ROLE`), `intents/OrderSettlement` (not a proxy, not attested, and with no role on any token: makers give it allowances and sign orders), `intents/SignedEntry` (immutable, no roles: a vault judges it as any other payer), `intents/SignedExit` (immutable, no roles: it moves a holder's shares on that holder's signature and permit, and claims for a controller that made it an operator) |
 | Deployment | `deploy/ProxyDeployer`, `deploy/TokenProxy` |
-| Portfolio | `portfolio/Portfolio`, `portfolio/ERC4626Adapter`, `portfolio/GuardedAccount` (immutable, attested as `PORTFOLIO` and `ADAPTER`), `portfolio/ERC20CallValidator`, `portfolio/ERC4626CallValidator` (attested as `VALIDATOR`) |
+| Portfolio | `portfolio/Portfolio`, `portfolio/ERC4626Adapter`, `portfolio/Gated4626Adapter` (a feeder class's position in its master fund), `portfolio/GuardedAccount` (immutable, attested as `PORTFOLIO` and `ADAPTER`), `portfolio/ERC20CallValidator`, `portfolio/ERC4626CallValidator` (attested as `VALIDATOR`) |
 | Pricing | `nav/NavDesk` (immutable, not attested: it acts by the `SETTLER_ROLE` it holds), `nav/FeeModel` (immutable, attested as `FEE_MODEL`) |
 | Distribution | `distribution/Distributor` (immutable, one per token, not attested: it holds its own funding and asks the token for roles) |
-| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `contracts/test/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-05 for the shared core and the ERC-721 template; they are frozen again) |
+| Escrow | `escrow/LienVault` (immutable, no role table and no role on any token, not attested: it holds pledged tokens under liens, and asks a token for its `AGENT_ROLE` at call time for `recover` alone) |
+| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `contracts/test/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-13 for ERC-8473; an interface added since then for a new contract is pinned there too; they are frozen again) |
 
 Also in scope: `ignition/modules/{Core,CoreHandover,CoreParts,PartsHandover,Fund,Legos,Product,FundOpen,roles}.ts`,
 `ignition/parts.ts` and `ignition/profiles.ts`, which carry the deployment order, the parts a core deploys and their hand-over,
@@ -431,6 +432,24 @@ Further limits recorded during review:
   `ProxyDeployer` transfer costs a new deployer, not money.
 - **`IntentExecutor.executeBatch` names the failing index only for a failure it can catch.** A token that returns malformed
   data reverts the whole batch with no index. Batches are atomic, so nothing moves.
+- **A feeder class stops dealing when its master does, and not when its master is exit-only.** `Gated4626Adapter.fresh()`
+  is false while its target is paused, while the target's portfolio gives no fresh price, and while the target reads nothing
+  although its holders have a value counted; a read that fails counts as "does not deal". It is not false for an exit-only
+  target, which would stop the class's redemptions too, so whoever writes off an adapter on a master closes deposits on its
+  classes by policy: the timelock sets each class's `CredentialRule` policy to admit no receiver. The third condition
+  copies the vault's own rule, so an upgrade that changes when a `Gated4626Vault` stops dealing needs a new adapter. The
+  post-deploy check requires the master to admit both the class's adapter and its portfolio as holders.
+- **A fund's count is of holders of record, and a lien vault is one.** A fund exempts the `LienVault`, so a holder that
+  pledges its whole position leaves the count while it still owns the position, another investor can take the slot, and
+  the release is then refused with `MAX_HOLDERS` until a slot is free. The reconciler reports each fund's owners behind the
+  vault, counted by investor as the fund counts. Whether that meets a statutory cap is for counsel (§8).
+- **Enforcement on pledged tokens goes through `LienVault.recover`.** The vault's balance of a token is every pledgor's
+  together, so a `forcedTransfer` straight out of it names no lien and leaves liens the balance no longer covers; the vault
+  cannot stop the token's agent. `recover` takes one whole lien to an account the token's policy admits. The reconciler
+  reports a token of which the vault holds less than its liens book.
+- **A pledge is a plain transfer.** A holder inside its lockup cannot pledge, a token that lists `ExecutedOnlyRule` cannot
+  be pledged at all, a `Gated1155` series cannot be pledged, and a distribution's list, built off-chain from balances,
+  must credit pledgors from the liens (`lienCount()`, `lienOf`): nothing in the repository builds that list.
 - **`pricedValue()` can read low and can revert.** An adapter that cannot be read counts as zero, so a reader must check
   `priceFresh()` as well. In the middle of a move the money is in neither place or in both, so `pricedValue()` reverts
   then, which stops anything pricing against a half-finished transfer. Pinned by
@@ -656,6 +675,17 @@ npm run verify:reproducible
 ```
 
 Tool versions: Node 24.21.0, Python 3.12.15, Hardhat 3.20.0, Foundry v1.8.1, slither 0.11.5, halmos 0.3.3,
-`@openzeppelin/upgrades-core` 1.46.0. CI (`.github/workflows/ci.yml`) runs all of them on every pull request and every push to `main`, except `verify:reproducible`, which runs on
-pull requests into `main` and, through `release.yml`, on every `v*` tag. Mythril is not used: it was dropped when the code needed Cancun
+`@openzeppelin/upgrades-core` 1.46.0. CI (`.github/workflows/ci.yml`) runs all of them on every pull request and every push to `main` or `paris`, except `verify:reproducible`, which runs on
+pull requests into `main` or `paris` and, through `release.yml`, on every `v*` tag. Mythril is not used: it was dropped when the code needed Cancun
 (TSTORE/TLOAD/MCOPY), which it does not support, and it has not been added back for the Paris build.
+
+## 8. Open questions for counsel
+
+None blocks the code, and each has a recorded decision in [`PLAN.md`](PLAN.md) that a different answer would reopen.
+
+| Question | Where it stands |
+|---|---|
+| Does an investor with an open request count under a fund's investor cap? (P27) | Accepted as built: a full `requestRedeem` frees the slot while the shares are unburned, and `requestDeposit` reserves none. The agent rejects deposits near the cap and recovery always works. |
+| Does a fund's statutory cap count owners whose whole position is pledged? (L1) | The fund exempts the lien vault and the reconciler reports the owners behind it. To confirm before a fund with a statutory cap lists the vault. |
+| How does a pooled (omnibus) account count? (E9) | Not built. Today a pooled account is one investor or, exempted, none. |
+| Is an address with a credential personal data, and what does the issuer's country require? | The credential record holds no name and no country; a jurisdiction group is a qualification bit. |

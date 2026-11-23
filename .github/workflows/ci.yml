@@ -2,10 +2,10 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, paris]
   pull_request:
 
-# A newer push replaces a PR's run, so only the latest is paid for. head_ref is empty on main, where every run finishes.
+# A newer push replaces a PR's run, so only the latest is paid for. head_ref is empty on a push to main or paris, where every run finishes.
 concurrency:
   group: ${{ github.head_ref || github.run_id }}
   cancel-in-progress: true
@@ -43,7 +43,7 @@ jobs:
       - run: npx hardhat test solidity --test-profile isolated
 
   analysis:
-    name: Format, Slither gate, Halmos, upgrade safety, reproducibility (PRs into main)
+    name: Format, Slither gate, Halmos, upgrade safety, reproducibility (PRs into main or paris)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -65,6 +65,6 @@ jobs:
       - run: npm run test:halmos
       - run: npm run validate:upgrades
       # Same bytecode from 2 clean production builds, the default profile and forge; TokenProxy matches ProxyDeployer.
-      # About 11 minutes on a hosted runner, so only on PRs into main; tag pushes run it in release.yml before publishing.
-      - if: github.event_name == 'pull_request' && github.base_ref == 'main'
+      # About 11 minutes on a hosted runner, so only on PRs into main or paris; tag pushes run it in release.yml before publishing.
+      - if: github.event_name == 'pull_request' && (github.base_ref == 'main' || github.base_ref == 'paris')
         run: npm run verify:reproducible
