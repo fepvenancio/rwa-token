@@ -24,8 +24,8 @@ import {ITemplated} from 'interfaces/ITemplated.sol';
  *         recovery path, pause, the hook pointer and its attestation, the registry, and the upgrade checks. A fungible
  *         template adds balances and frozen amounts (`PolicyGatedERC20Upgradeable`), an ERC-721 its tokens and their
  *         freezes (`Gated721`), an ERC-1155 its balances and frozen amounts for each token id (`Gated1155`)
- * @dev DEFAULT_ADMIN_ROLE is the timelock and administers every role. GUARDIAN_ROLE can only stop things: it pauses,
- *      and cannot unpause, change the hook, grant roles or upgrade
+ * @dev DEFAULT_ADMIN_ROLE is the timelock and administers every role. GUARDIAN_ROLE can only stop things: it pauses
+ *      and revokes MINTER_ROLE, BURNER_ROLE and AGENT_ROLE, and cannot unpause, change the hook, grant roles or upgrade
  */
 abstract contract PolicyGatedCoreUpgradeable is
   AccessControlUpgradeable,
@@ -99,13 +99,20 @@ abstract contract PolicyGatedCoreUpgradeable is
 
   /**
    * @inheritdoc AccessControlUpgradeable
-   * @dev RECOVERY_ROLE may revoke GUARDIAN_ROLE and nothing else; every other revocation needs the role's admin
+   * @dev RECOVERY_ROLE may revoke GUARDIAN_ROLE and nothing else. GUARDIAN_ROLE may revoke MINTER_ROLE, BURNER_ROLE and
+   *      AGENT_ROLE and nothing else: the pause does not stop an enforcement burn or a forced transfer, so a stolen key
+   *      of one of those is stopped by taking the role, with no delay. It grants none. Every other revocation needs
+   *      the role's admin
    */
   function revokeRole(
     bytes32 _role,
     address _account
   ) public override {
-    if (_role == GUARDIAN_ROLE && hasRole(RECOVERY_ROLE, _msgSender())) {
+    if (
+      (_role == GUARDIAN_ROLE && hasRole(RECOVERY_ROLE, _msgSender()))
+        || ((_role == MINTER_ROLE || _role == BURNER_ROLE || _role == AGENT_ROLE)
+          && hasRole(GUARDIAN_ROLE, _msgSender()))
+    ) {
       // _revokeRole returns false only if the role was not held; either way the account ends up without it.
       // aderyn-ignore-next-line(unchecked-return)
       _revokeRole(_role, _account);
