@@ -5115,7 +5115,9 @@ The owner's word to go on. No contract changes in this step.
 
 **Gates.** `npx hardhat test`: 2394 passing (2163 solidity, 231 nodejs), and 2395 (2163, 232) with the reconciler fix; that fix changes no contract, so Slither, the reproducible build and Halmos were not run again for it. Typecheck, Solhint and `forge fmt` clean. Slither: 0 results. The reproducible build: 37 contracts identical, with `LienVault` listed among the deployed ones. Halmos: the new property passes in 43 seconds and fails with the total not lowered; the other suites were not run again, as nothing they cover changed.
 
-**Not done.** 7540 shares as collateral are not tested. Nothing builds a distribution's list, so the look-through to pledgors is described and not coded. A `Gated1155` series cannot be pledged (L5, later).
+**Not done.** Nothing builds a distribution's list, so the look-through to pledgors is described and not coded. A `Gated1155` series cannot be pledged (L5, later).
+
+**7540 shares as collateral (2026-11-23).** Four tests in `LienVault.t.sol` on a real `Gated7540Vault`, `LienVault_AsyncVaultShares`. No code changed and none failed: they pin behaviour that was there. A pledged share is in the escrow and not in the holder's balance, so the holder cannot put it in a redemption request, and neither can an operator of the holder; a share in a redemption request is in the vault's own escrow, so it cannot be pledged; pledged shares stay in the supply a period is priced on and outside its redemptions; a lender that seizes leaves through a request of its own, and a released share is redeemed by its owner. The 7540's `maxRedeem` is about claimable requests and says nothing on pledged shares, unlike the 4626's. `npx hardhat test`: 2399 passing (2167 solidity, 232 nodejs).
 
 ### Interfaces this would reopen
 
