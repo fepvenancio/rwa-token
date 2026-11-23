@@ -29,6 +29,9 @@ const LEGO_ABI = parseAbi([
 const FEEDER_ABI = parseAbi(["function TARGET() view returns (address)", "function canReceive(address) view returns (bool)"]);
 const SAFE_ABI = parseAbi(["function getThreshold() view returns (uint256)"]);
 const DISTRIBUTOR_ABI = parseAbi(["function TOKEN() view returns (address)"]);
+const FEE_ABI = parseAbi(["function MANAGEMENT_BPS() view returns (uint256)", "function asset() view returns (address)", "function decimals() view returns (uint8)"]);
+/** The fewest decimals an asset may have under a 4626 that charges a management fee. */
+const FEE_DECIMALS = 6;
 /** `OrderSettlement`'s EIP-712 type, as a maker signs it. */
 export const ORDER_TYPES = {
   Order: [
@@ -118,6 +121,8 @@ const DAY = 86_400n;
  * - a feeder class invests in its master through the release's `Gated4626Adapter`, and the master accepts the class's
  *   adapter and its portfolio as holders (`canReceive`, so a paused master fails this too); an outside target's adapter
  *   points at no product of the stack;
+ * - a 4626 that charges a management fee has an asset with at least six decimals: on a coarser one a count every block
+ *   keeps the fee from being paid;
  * - MINTER_ROLE, BURNER_ROLE, AGENT_ROLE and a desk-less vault's SETTLER_ROLE sit with a Safe of at least two signers,
  *   unless the profile names the role as an exception;
  * - the recovery timelock holds exactly RECOVERY_ROLE on each product, the executors, the core's own credential registry and
@@ -582,6 +587,13 @@ export async function handoverFailures(s: Stack): Promise<string[]> {
       if (product.fees !== undefined) {
         assert.ok(await isSame(legos.navDesk ?? contract.address, "feeModel", legos.feeModel), `the fee model of ${contract.address} is not plugged in`);
         assert.equal(await s.registry.read.isAttested([legos.feeModel, ATTEST.FEE_MODEL]), true, "the fee model is not attested");
+        // A count on a 4626 restarts the fee clock and the fee rounds down, so on a coarse asset whoever counts every
+        // block keeps a management fee from ever reaching one unit. A desk charges once a period and is not judged.
+        if (product.template === "Gated4626Vault" && (await s.publicClient.readContract({ address: legos.feeModel, abi: FEE_ABI, functionName: "MANAGEMENT_BPS" })) !== 0n) {
+          const asset = await s.publicClient.readContract({ address: contract.address, abi: FEE_ABI, functionName: "asset" });
+          const decimals = await s.publicClient.readContract({ address: asset, abi: FEE_ABI, functionName: "decimals" });
+          assert.ok(decimals >= FEE_DECIMALS, `the management fee of ${product.key} is charged on an asset with ${decimals} decimals, fewer than ${FEE_DECIMALS}: a count every block keeps it from being paid`);
+        }
       }
       // The sensitive roles sit with a Safe of at least two signers, unless the profile says otherwise on purpose.
       const sensitive = [
