@@ -5180,6 +5180,21 @@ The same review ranked eleven limits that `SECURITY.md` already states and asked
 
 Each of F1 and F2 is its own pull request on `main` with its port to `paris`, tests first. F3 and F4 ride with F1.
 
+### Follow-up to the review, as built (2026-11-23): F3 and F4; F1 set aside
+
+The owner passed on the go-ahead for F1 to F4 and no to F5.
+
+- **F4, built.** The post-deploy check refuses a `Gated4626Vault` whose fee model charges a management fee on an asset with fewer than six decimals. It names no exception in the profile: none was needed, and a fund that wants one has no safe way to run. A desk charges once a period and is not judged. Two tests in `legos.test.ts`, the first written first and failing: the invest profile on an asset with two decimals is refused, and on six it passes.
+- **F3, built.** `SECURITY.md` §3 says that `LienVault.recover` does not run while the token is paused and is refused to an account a full fund would count; that the vault has no sweep (F5, declined); and when a feeder class closes with its master and when it does not. The feeder statement needed no new test: `test_AFallThatClosesTheMasterClosesBothClasses` and `test_ASmallWriteOffClosesTheMasterAndNotItsClasses` already pin both halves.
+- **F1, built and then set aside, because it costs more than the proposal said.** The guard was written with its tests and does what it should: a position that reads nothing in a target that holds nothing is not fresh, a dust share in a healthy target is, and a donation during the read changes nothing. But eleven existing tests then fail, and they are not tests of the hole. They show what else changes:
+  - A target that dies while it holds part of a vault's money no longer counts as a loss. The whole vault stops dealing, because one adapter is not fresh.
+  - That adapter can no longer be removed, since `removeAdapter` needs it fresh and empty. It can only be written off, and a write-off closes deposits for good. So the total loss of a small position, which today is counted, removed and survived, would end with the vault exit-only.
+  - A vault with no shares left can no longer take its next investor at par while such an adapter sits on its list.
+  The proposal named one day's stop. It did not name these, and they are worse than the hole for a vault with more than one target. The patch is kept outside the repository; nothing of F1 is on this branch.
+- **F1, the alternative to decide.** The hole needs the whole priced value to read nothing, and the donation works because idle money and adapters' value are one sum. The vault can tell them apart without any interface change: idle money is the asset the portfolio holds, which the vault can read itself. The zero read would become: holders have a value counted, and either the priced value does not exceed the fees owed, as now, or the adapters together read nothing while the last counted value is more than the idle money. A donation raises idle money and changes neither. One dead target among live ones still counts as a loss at once, as today, and can still be removed. It changes `Gated4626Common`, so the 4626 and its second contract, and `Gated4626Adapter` copies the vault's rule and must follow. Not built: it is a different change from the one approved.
+- **F2, not started here.** It is its own pull request.
+- **Gates.** `npx hardhat test`: 2403 passing (2169 solidity, 234 nodejs). Typecheck clean; the page check reports no problem. No contract changed, so Slither, Halmos and the reproducible build are left to CI.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5202,4 +5217,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 11. `LienVault` (E7), the escrow: L1 to L6 answered as proposed on 2026-11-20, with two additions recorded above. Built, with its part, check, reconciler lines and page. Still counsel's: L1, the count of a fund with a statutory cap that lists the vault.
 12. Master and feeder (E6): the test found one gap, a class that deals while its master cannot price. M1 to M3 were answered as proposed on 2026-11-20, with four notes on the adapter. The profile, the check of the two credentials, the `accrue` keeper and the pages are built. Open: nothing for the owner.
 13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
-14. Follow-up to the review (2026-11-23): proposed above, nothing built. Open: F1 to F5.
+14. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. Open: F1, which costs more than proposed; an alternative in the vault is described above and waits for the owner.

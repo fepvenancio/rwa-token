@@ -321,6 +321,7 @@ Further limits recorded during review:
 - **`totalAssets` of the 7540 vault is indicative** (all shares at the last settlement's value); `preview*` revert, as
   ERC-7540 requires.
 - **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. `ERC20CallValidator.MAX_PER_CALL` bounds one call and is no rate limit: `execute` takes a batch, so one transaction can make any number of transfers of that amount to the validator's one address, and so can many transactions. The money can only go to that address, which the timelock chose. A custodian that does not return money is an off-chain risk no contract covers.
+- **A management fee on a 4626 needs an asset with at least six decimals,** and the post-deploy check refuses one with fewer. On a chain with no gas price the counting described below costs nothing.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
@@ -444,7 +445,12 @@ Further limits recorded during review:
   target, which would stop the class's redemptions too, so whoever writes off an adapter on a master closes deposits on its
   classes by policy: the timelock sets each class's `CredentialRule` policy to admit no receiver. The third condition
   copies the vault's own rule, so an upgrade that changes when a `Gated4626Vault` stops dealing needs a new adapter. The
-  post-deploy check requires the master to admit both the class's adapter and its portfolio as holders.
+  post-deploy check requires the master to admit both the class's adapter and its portfolio as holders. A master that
+  closes itself on a fall of more than half needs no timelock for a class that is wholly invested in it: the class's own
+  value has fallen as far, and a vault reads as closed as soon as a count would find that
+  (`MasterFeeder.t.sol::test_AFallThatClosesTheMasterClosesBothClasses`). A class that keeps part of its money idle falls by
+  less, and with a fall of half or less it stays open, as any vault does; so does a class whose master wrote off a small
+  position (`test_ASmallWriteOffClosesTheMasterAndNotItsClasses`). Those are the cases the timelock closes by policy.
 - **A fund's count is of holders of record, and a lien vault is one.** A fund exempts the `LienVault`, so a holder that
   pledges its whole position leaves the count while it still owns the position, another investor can take the slot, and
   the release is then refused with `MAX_HOLDERS` until a slot is free. The reconciler reports each fund's owners behind the
@@ -452,7 +458,14 @@ Further limits recorded during review:
 - **Enforcement on pledged tokens goes through `LienVault.recover`.** The vault's balance of a token is every pledgor's
   together, so a `forcedTransfer` straight out of it names no lien and leaves liens the balance no longer covers; the vault
   cannot stop the token's agent. `recover` takes one whole lien to an account the token's policy admits. The reconciler
-  reports a token of which the vault holds less than its liens book.
+  reports a token of which the vault holds less than its liens book. `recover` is a plain transfer, as every movement out
+  of the vault is, because the vault holds no role on any token. So it does not run while the token is paused: enforcement
+  on a pledged token during a pause needs the unpause first, through the timelock. And it is refused to an account the
+  fund would count as a new investor while the fund is full; a recovery account that already holds a class, or that the
+  fund exempts, is not. Pinned by `LienVault.t.sol::test_NothingLeavesWhileTheTokenIsPaused`.
+- **The lien vault has no sweep.** Tokens that reach it outside a pledge, a transfer by mistake or a distribution credited
+  to the vault as the holder of record, stay there: no function pays out the balance above the liens. A distribution's
+  list must credit pledgors from the liens. A sweep would add a function to `ILienVault`, which stays frozen.
 - **A pledge is a plain transfer.** A holder inside its lockup cannot pledge, a token that lists `ExecutedOnlyRule` cannot
   be pledged at all, a `Gated1155` series cannot be pledged, and a distribution's list, built off-chain from balances,
   must credit pledgors from the liens (`lienCount()`, `lienOf`): nothing in the repository builds that list.
