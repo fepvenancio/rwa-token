@@ -25,7 +25,7 @@ The part of every template that does not depend on what the token counts. It hol
 |  | The core | `PolicyGatedERC20Upgradeable` | `Gated721` | `Gated1155` |
 |---|---|---|---|---|
 | What is counted | Nothing | Balances and a supply (ERC-20, with `permit`) | Tokens, each with an owner and a metadata URI (ERC-721) | Balances of many token ids, each id with its own supply and metadata URI (ERC-1155) |
-| Roles | The six role ids, `revokeRole` with the recovery exception, and OpenZeppelin `AccessControl` | The core's |  |  |
+| Roles | The six role ids, `revokeRole` with the recovery and guardian exceptions, and OpenZeppelin `AccessControl` | The core's |  |  |
 | Pause | `pause` by the guardian, `unpause` by either timelock | The core's; each template's own path decides what a pause refuses |  |  |
 | Hook and registry | The hook pointer, `installPolicy` with its checks, the call that asks the hook, and the registry fixed at setup | The core's |  |  |
 | Upgrades | `_authorizeUpgrade`: the role, the attestation and the template id | The core's; each template names its own `templateId()` |  |  |
@@ -58,12 +58,12 @@ No role has an admin of its own, so `DEFAULT_ADMIN_ROLE` grants and revokes ever
 | Role | In the core | In the templates |
 |---|---|---|
 | `DEFAULT_ADMIN_ROLE` | Grant and revoke roles, `installPolicy`, `unpause` | The hook and the rules ask a token whether a caller holds it before they accept that token's rule list or settings. On `Gated4626Vault` it also plugs a portfolio and a fee model and raises the rate limit, and a vault's portfolio, guarded accounts and desk ask the vault for it |
-| `GUARDIAN_ROLE` | `pause`, at once, and nothing else here | `Gated4626Vault` also lets it lower the rate limit |
+| `GUARDIAN_ROLE` | `pause`, and `revokeRole` for `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`, both at once, and nothing else here | `Gated4626Vault` also lets it lower the rate limit |
 | `RECOVERY_ROLE` | Exactly `unpause` and `revokeRole(GUARDIAN_ROLE, account)` | Nothing more |
 | `UPGRADER_ROLE` | Upgrades, to attested code of the same template | Nothing more |
 | `AGENT_ROLE`, `MINTER_ROLE`, `BURNER_ROLE` | Defined here, gate nothing here | Forced transfers and freezes, mint, burn, and on `Gated721` and `Gated1155` the metadata URI. On `Gated7540Vault` the agent also rejects and recovers requests. [Who can do what](../roles.md#tokens) lists every function |
 
-**The guardian can only stop things.** It cannot unpause, change the hook, grant a role or upgrade. **The recovery timelock** exists because a guardian that cancels governance operations could cancel its own removal: `revokeRole` lets a `RECOVERY_ROLE` holder revoke `GUARDIAN_ROLE`, passes every other revocation to the role's admin, and `unpause` accepts it beside the admin. The tests pin it on both families: `test_WhenRecoveryRevokesAnyOtherRole_ItReverts` on the ERC-20 base and `test_WhenTheRecoveryTimelockRevokesTheGuardian_ItCanRevokeNothingElse` on `Gated721`. See [Who can do what](../roles.md).
+**The guardian can only stop things.** It pauses, and it revokes `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE` with no delay: the pause does not stop an enforcement burn or a forced transfer, so a stolen key of one of those is stopped by taking the role (`test_WhenTheGuardianRevokesTheBurner_TheBurnerCanNoLongerBurnWhilePaused`). It cannot unpause, change the hook, grant a role, revoke any other role or upgrade (`test_WhenTheGuardianRevokesAnyOtherRole_ItReverts`). **The recovery timelock** exists because a guardian that cancels governance operations could cancel its own removal: `revokeRole` lets a `RECOVERY_ROLE` holder revoke `GUARDIAN_ROLE`, lets the guardian revoke the three roles above, passes every other revocation to the role's admin, and `unpause` accepts it beside the admin. The tests pin it on both families: `test_WhenRecoveryRevokesAnyOtherRole_ItReverts` on the ERC-20 base and `test_WhenTheRecoveryTimelockRevokesTheGuardian_ItCanRevokeNothingElse` on `Gated721`. See [Who can do what](../roles.md).
 
 <a id="hook"></a>
 ## Installing a policy
@@ -104,7 +104,7 @@ Each token is a UUPS proxy. `_authorizeUpgrade` checks, in order: the caller hol
 | `unpause()` | `DEFAULT_ADMIN_ROLE` or `RECOVERY_ROLE` | Lifts the pause. Anyone else gets `AccessControlUnauthorizedAccount(caller, DEFAULT_ADMIN_ROLE)`. |
 | `installPolicy(_newPolicy, _data)` | `DEFAULT_ADMIN_ROLE` | Installs a hook after the checks above, then calls its `onInstall` with the data. |
 | `policy()`, `registry()` | Anyone (read-only) | The current hook, and the registry fixed at setup. |
-| `revokeRole(role, account)` | The role's admin; `RECOVERY_ROLE` for `GUARDIAN_ROLE` | OpenZeppelin's, with the recovery exception. `grantRole`, `renounceRole`, `hasRole` and `getRoleAdmin` are OpenZeppelin's. |
+| `revokeRole(role, account)` | The role's admin; `RECOVERY_ROLE` for `GUARDIAN_ROLE`; `GUARDIAN_ROLE` for `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE` | OpenZeppelin's, with those two exceptions. `grantRole`, `renounceRole`, `hasRole` and `getRoleAdmin` are OpenZeppelin's. |
 | `upgradeToAndCall(newImplementation, data)` | `UPGRADER_ROLE` | Points the proxy at other code, after the checks above. |
 | `multicall(data)` | Anyone; each inner call keeps the caller's roles | Several calls on the token in one transaction, all or none. Not payable. |
 | `supportsInterface(interfaceId)` | Anyone (read-only) | True for `IPolicyGatedCore`, `IERC8473`, `IAccessControl` and `IERC165`; each template adds its own. |

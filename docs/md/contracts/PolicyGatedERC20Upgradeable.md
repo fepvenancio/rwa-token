@@ -114,14 +114,14 @@ Access is OpenZeppelin `AccessControl`. No role has an admin of its own, so `DEF
 | Role | Held by after hand-over | What it allows on the token |
 |---|---|---|
 | `DEFAULT_ADMIN_ROLE` | The main timelock. The operations account holds it while a product is placed, then renounces. | Grant and revoke roles, replace the hook, unpause. The hook and the rules also ask the token whether a caller holds it before they accept that token's rule list or policy settings. |
-| `GUARDIAN_ROLE` | The guardian multisig, granted by the initialiser | `pause()`, with no delay. Nothing else in this base. `Gated4626Vault` also lets it lower the rate limit with `setMaxRate`. |
+| `GUARDIAN_ROLE` | The guardian multisig, granted by the initialiser | `pause()`, and `revokeRole` for `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`, both with no delay. Nothing else in this base. `Gated4626Vault` also lets it lower the rate limit with `setMaxRate`. |
 | `RECOVERY_ROLE` | The recovery timelock | Exactly `unpause()` and `revokeRole(GUARDIAN_ROLE, account)`. |
 | `UPGRADER_ROLE` | The main timelock | Upgrades, to attested code of the same template. |
 | `AGENT_ROLE` | The agent account, on each product | `forcedTransfer`, `setFrozenTokens`. `HolderRestrictionRule` also accepts lockups and address freezes from it. |
 | `MINTER_ROLE` | The minter account, on a `GatedToken` or `IntentToken`; the deployment grants it on no vault | `mint` |
 | `BURNER_ROLE` | The burner account, on a `GatedToken` or `IntentToken`; the deployment grants it on no vault | `burn`, an enforcement action: a FORCED movement, which may take frozen tokens and passes a pause. |
 
-**The guardian can only stop things.** It pauses the token at once, and on the main timelock it holds `CANCELLER_ROLE`, so it can cancel any pending governance operation. It cannot unpause, change the hook, grant a role or upgrade.
+**The guardian can only stop things.** It pauses the token at once, it revokes `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE` at once, because the pause does not stop a burner's burn or an agent's forced transfer, and on the main timelock it holds `CANCELLER_ROLE`, so it can cancel any pending governance operation. It cannot unpause, change the hook, grant a role, revoke any other role or upgrade.
 
 **Why a second timelock.** A guardian that can cancel governance operations could also cancel its own removal, or an unpause it disagrees with. The recovery timelock closes that gap. It has the same delay, the governance multisig proposes and executes on it, it has no cancellers, and the guardian holds nothing on it. On a token, `revokeRole` lets a `RECOVERY_ROLE` holder revoke `GUARDIAN_ROLE` and passes every other revocation to the role's admin, and `unpause` accepts it beside the admin. It cannot revoke another role, grant a role, change the hook or upgrade: each reverts with `AccessControlUnauthorizedAccount` (`test_WhenRecoveryRevokesAnyOtherRole_ItReverts`, `test_WhenRecoveryGrantsAnyRole_ItReverts`, `test_WhenRecoveryChangesTheHookOrUpgrades_ItReverts`).
 

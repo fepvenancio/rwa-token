@@ -85,7 +85,7 @@ two run the same code.
 | Power | Holder | Delay | Can |
 |---|---|---|---|
 | `DEFAULT_ADMIN_ROLE` | TimelockController | ≥ 24 hours | grant/revoke every role, `unpause`, `installPolicy`, change the token's rule list on the hook, manage attesters |
-| `GUARDIAN_ROLE` | multisig | none | `pause` the token and cancel pending main-timelock operations. **It can only stop things:** no unpause, no upgrades, no role or hook changes, and no veto over its own removal (see `RECOVERY_ROLE`) |
+| `GUARDIAN_ROLE` | multisig | none | `pause` the token, revoke `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE` on it, and cancel pending main-timelock operations. **It can only stop things:** no unpause, no upgrades, no grant of a role, no other revocation, no hook changes, and no veto over its own removal (see `RECOVERY_ROLE`) |
 | `RECOVERY_ROLE` | recovery timelock | ≥ 24 hours | on every token, vault and both executors: `unpause` and revoke `GUARDIAN_ROLE`; on the main timelock: revoke `CANCELLER_ROLE`; on the credential registry: revoke `GUARDIAN_ROLE`, clear a guardian block, revive an attester. Nothing else. Governance proposes and executes; nobody can cancel |
 | `UPGRADER_ROLE` | timelock | ≥ 24 hours | upgrade, only to an implementation attested as `IMPLEMENTATION` |
 | `MINTER_ROLE` / `BURNER_ROLE` | issuer | none | mint, and burn (an enforcement action: it takes frozen tokens and is not stopped by the pause) |

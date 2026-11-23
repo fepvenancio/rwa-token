@@ -5233,6 +5233,18 @@ The owner passed on the go-ahead for F1 to F4 and no to F5.
 - **F2, not started here.** It is its own pull request.
 - **Gates.** `npx hardhat test`: 2407 passing (2170 solidity, 237 nodejs). Typecheck clean; the page check reports no problem. No contract changed, so Slither, Halmos and the reproducible build are left to CI.
 
+### F2, as built (2026-11-23): the guardian revokes the hot roles
+
+The owner passed on a yes to F2.
+
+- **The change.** `PolicyGatedCoreUpgradeable.revokeRole` accepts a `GUARDIAN_ROLE` holder for `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`, beside the recovery timelock for `GUARDIAN_ROLE`. Every other revocation still needs the role's admin, and the guardian grants nothing. One condition in one function; no interface changes, as `revokeRole` is OpenZeppelin's.
+- **Why these three.** `burn` and `forcedTransfer` are FORCED and pass a pause, and a minter is the other key that changes supply. `EXECUTOR_ROLE` and `SETTLER_ROLE` sit with contracts, and `UPGRADER_ROLE` and the admin are governance: none is the guardian's to take.
+- **Every template.** The core is shared, so `GatedToken`, `IntentToken`, `Gated721`, `Gated1155` and both vaults take it, and each implementation's code changes. On a vault the issuer `mint` and `burn` revert anyway; `AGENT_ROLE` is the one that matters there.
+- **What it costs.** A stolen guardian key can strip the three roles from every token until the timelock grants them again. The recovery timelock removes that guardian, as it does after a hostile pause.
+- **Tests, first.** Six in `PolicyGatedERC20Upgradeable.t.sol`, `PolicyGatedUnit_GuardianRevokes`; three failed before the change (the three that need the new power) and three passed, pinning what must stay refused: the guardian revokes the burner while paused and the burn is then refused; it revokes the minter and the agent; it cannot revoke the admin, the upgrader, the guardian or the recovery role; it cannot grant; a stranger cannot revoke; the admin grants a revoked role again.
+- **The brief.** §4's guardian paragraph lists the new power.
+- **Gates.** `npx hardhat test`: 2413 passing (2176 solidity, 237 nodejs). Typecheck, Solhint and `forge fmt` clean, Slither 0 results. Halmos, the upgrade check and the reproducible build are left to CI.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.

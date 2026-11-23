@@ -1305,6 +1305,81 @@ contract PolicyGatedUnit_MintAs is PolicyGatedUnitTest {
 }
 
 /// @dev M-1: RECOVERY_ROLE (the recovery timelock) can only unpause and revoke GUARDIAN_ROLE; the guardian cannot block it
+/// @notice The guardian takes a hot role away with no delay, and gives none
+contract PolicyGatedUnit_GuardianRevokes is PolicyGatedUnitTest {
+  address internal _recovery = makeAddr('recoveryTimelock');
+
+  /// @dev The pause does not stop an enforcement burn or a forced transfer, so a stolen key is stopped by taking the role
+  function test_WhenTheGuardianRevokesTheBurner_TheBurnerCanNoLongerBurnWhilePaused() external {
+    bytes32 _role = _token.BURNER_ROLE();
+    vm.startPrank(_guardian);
+    _token.pause();
+    vm.expectEmit(address(_token));
+    emit IAccessControl.RoleRevoked(_role, _burner, _guardian);
+    _token.revokeRole(_role, _burner);
+    vm.stopPrank();
+    assertFalse(_token.hasRole(_role, _burner));
+    vm.expectRevert(_unauthorized(_burner, _role));
+    vm.prank(_burner);
+    _token.burn(_stranger, 1);
+  }
+
+  function test_WhenTheGuardianRevokesTheMinterOrTheAgent_TheyHoldItNoLonger() external {
+    bytes32 _minterRole = _token.MINTER_ROLE();
+    bytes32 _agentRole = _token.AGENT_ROLE();
+    vm.startPrank(_guardian);
+    _token.revokeRole(_minterRole, _minter);
+    _token.revokeRole(_agentRole, _agent);
+    vm.stopPrank();
+    assertFalse(_token.hasRole(_minterRole, _minter));
+    assertFalse(_token.hasRole(_agentRole, _agent));
+  }
+
+  /// @dev Stopping, not governing: the roles that decide who governs, upgrades or guards are not the guardian's to take
+  function test_WhenTheGuardianRevokesAnyOtherRole_ItReverts() external {
+    bytes32 _adminRole = _token.DEFAULT_ADMIN_ROLE();
+    bytes32 _upgraderRole = _token.UPGRADER_ROLE();
+    bytes32 _guardianRole = _token.GUARDIAN_ROLE();
+    bytes32 _recoveryRole = _token.RECOVERY_ROLE();
+    vm.startPrank(_guardian);
+    vm.expectRevert(_unauthorized(_guardian, _adminRole));
+    _token.revokeRole(_adminRole, _admin);
+    vm.expectRevert(_unauthorized(_guardian, _adminRole));
+    _token.revokeRole(_upgraderRole, _admin);
+    vm.expectRevert(_unauthorized(_guardian, _adminRole));
+    _token.revokeRole(_guardianRole, _guardian);
+    vm.expectRevert(_unauthorized(_guardian, _adminRole));
+    _token.revokeRole(_recoveryRole, _recovery);
+    vm.stopPrank();
+  }
+
+  function test_WhenTheGuardianGrantsAHotRole_ItReverts() external {
+    bytes32 _adminRole = _token.DEFAULT_ADMIN_ROLE();
+    bytes32 _role = _token.BURNER_ROLE();
+    vm.expectRevert(_unauthorized(_guardian, _adminRole));
+    vm.prank(_guardian);
+    _token.grantRole(_role, _guardian);
+  }
+
+  function test_WhenAStrangerRevokesAHotRole_ItReverts() external {
+    bytes32 _adminRole = _token.DEFAULT_ADMIN_ROLE();
+    bytes32 _role = _token.BURNER_ROLE();
+    vm.expectRevert(_unauthorized(_stranger, _adminRole));
+    vm.prank(_stranger);
+    _token.revokeRole(_role, _burner);
+  }
+
+  /// @dev What the guardian took, the timelock gives back
+  function test_WhenTheAdminGrantsARevokedRoleAgain_ItIsHeld() external {
+    bytes32 _role = _token.AGENT_ROLE();
+    vm.prank(_guardian);
+    _token.revokeRole(_role, _agent);
+    vm.prank(_admin);
+    _token.grantRole(_role, _agent);
+    assertTrue(_token.hasRole(_role, _agent));
+  }
+}
+
 contract PolicyGatedUnit_Recovery is PolicyGatedUnitTest {
   address internal _recovery = makeAddr('recoveryTimelock');
 

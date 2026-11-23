@@ -403,6 +403,7 @@
       <tbody>
         <tr><td><code>pause()</code></td><td>Each product</td><td>Every balance movement except <span class="k k-forced">FORCED</span> ones. Each product has its own pause.</td><td><code>unpause()</code>: main or recovery timelock</td></tr>
         <tr><td><code>pause()</code></td><td><code>IntentExecutor</code>, <code>DvPExecutor</code>, <code>OrderSettlement</code></td><td>The operator's submissions through that executor.</td><td><code>unpause()</code>: main or recovery timelock</td></tr>
+        <tr><td><code>revokeRole(role, account)</code></td><td>Each product</td><td>A holder of <code>MINTER_ROLE</code>, <code>BURNER_ROLE</code> or <code>AGENT_ROLE</code>. The pause does not stop a burner's burn or an agent's forced transfer, so this is what stops a stolen key of one. No other role.</td><td>Main timelock grants the role again</td></tr>
         <tr><td><code>cancel(id)</code></td><td>Main timelock</td><td>Any operation not yet executed, including one whose delay has passed. Holds <code>CANCELLER_ROLE</code>.</td><td>Governance schedules it again, or removes the right through <a href="#recovery">recovery</a></td></tr>
         <tr><td><code>blockSubject(subject)</code></td><td><code>CredentialRegistry</code></td><td>An address, under <code>CredentialRule</code>. It cannot send or receive. Only an enforcement move can take tokens out of it, a forced transfer or the burner's burn, and nothing can deliver tokens to it, not even a forced transfer.</td><td><code>clearGuardianBlock</code>: main or recovery timelock</td></tr>
         <tr><td><code>killAttester(id)</code></td><td><code>CredentialRegistry</code></td><td>An attester. Every credential it wrote reads as exit-only: the holder can leave but not receive.</td><td><code>reviveAttester</code>: main or recovery timelock</td></tr>
@@ -415,7 +416,7 @@
     </table>
   </div>
   <div class="prose">
-    <p>It cannot schedule or execute timelock operations, unpause, change a hook or a rule list, grant roles or upgrade. On the credential registry it cannot unblock, revive, add an attester or write a credential. It holds nothing on the recovery timelock, the policy registry, a fund or <code>ProxyDeployer</code>. A stolen guardian key can therefore halt the system and shut accounts out. It cannot take assets, mint shares or admit anyone. Stopping still costs something: a halt can last until a timelock acts, and a rate of zero or money brought back keeps a fund from counting or earning a gain until someone reverses it.</p>
+    <p>It cannot schedule or execute timelock operations, unpause, change a hook or a rule list, grant roles, revoke any role but those three, or upgrade. On the credential registry it cannot unblock, revive, add an attester or write a credential. It holds nothing on the recovery timelock, the policy registry, a fund or <code>ProxyDeployer</code>. A stolen guardian key can therefore halt the system and shut accounts out. It cannot take assets, mint shares or admit anyone. Stopping still costs something: a halt can last until a timelock acts, and a rate of zero or money brought back keeps a fund from counting or earning a gain until someone reverses it.</p>
   </div>
 </section>
 
