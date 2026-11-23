@@ -572,11 +572,15 @@ contract Distributor_Sweep is DistributorTest {
     assertEq(_asset.balanceOf(address(_distributor)), 0);
   }
 
-  function test_ASecondSweepPaysNothing() external {
+  /// @dev Anyone can sweep, so a sweep with nothing left must be silent: no event to index and no transfer of nothing
+  function test_ASecondSweepPaysNothingAndEmitsNothing() external {
     vm.warp(uint256(_EXPIRY) + 1);
     _distributor.sweep(_id);
     uint256 _before = _asset.balanceOf(_funder);
+    vm.expectCall(address(_asset), abi.encodeWithSelector(IERC20.transfer.selector), 0);
+    vm.recordLogs();
     _distributor.sweep(_id);
+    assertEq(vm.getRecordedLogs().length, 0);
     assertEq(_asset.balanceOf(_funder), _before);
   }
 }

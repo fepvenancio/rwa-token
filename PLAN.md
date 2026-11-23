@@ -5246,6 +5246,17 @@ The owner passed on a yes to F2.
 - **The brief.** §4's guardian paragraph lists the new power.
 - **Gates.** `npx hardhat test`: 2413 passing (2176 solidity, 237 nodejs). Typecheck, Solhint and `forge fmt` clean, Slither 0 results. Halmos, the upgrade check and the reproducible build are left to CI.
 
+### A second review after `v0.3.1` (2026-11-23): one guard, three statements
+
+The owner passed on a review of both `v0.3.1` tags and asked for what needs fixing to be fixed and the rest stated. It found nothing above low. Each finding was checked against the code.
+
+- **L-06, fixed in part.** `Distributor.sweep` had no guard for nothing left, so after the expiry anyone could call it again and again for an event with zero and a transfer of nothing. It returns before both now, as `collectFees` does since the first review. The existing second-sweep test was tightened first and failed (two logs where none is wanted). The other half, that `approve` does not compare balances, is stated in `SECURITY.md` §3 and on the page, and not changed: a received-amount check would be a new error on `IDistributor`.
+- **L-05, stated.** A controller that claims by what is owed in tiny parts rounds what was paid up each time and can bring it to zero with something still owed. It loses nothing, but four views read zero, so `SignedExit.claimFor` and the claims keeper skip it. Self-inflicted, and each such claim costs the controller.
+- **L-07, stated.** A gated period leaves under one share unit per controller that nobody owns; the brief already said so, and `SECURITY.md` now does.
+- **Gates.** `npx hardhat test`: 2413 passing (2176 solidity, 237 nodejs), the count unchanged because the existing test was tightened. Solhint and `forge fmt` clean, Slither 0 results with one suppression recorded in `SECURITY.md` §4. Halmos and the reproducible build are left to CI.
+- **I-01, left.** The reconciler reads every lien by id, closed ones too. It is a read on a private chain; a log-based read would bring back the first-block problem the distribution read avoids.
+- **I-02, wrong for this line.** The review says no `besu` network exists. This line has had one since its smoke command; the other line has none because its build cannot run on such a chain.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5270,3 +5281,6 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 13. A Besu network entry and a smoke run (2026-11-23): the entry and `npm run smoke` are built; the run on a Besu node was dropped on the owner's word. Open: nothing.
 14. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
 15. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. F1 is not built: the adapter guard cost more than proposed and the alternative in the vault was withdrawn after review. Open: nothing; a fix belongs with a change to `IPortfolio`.
+13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
+14. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. F1 is not built: the adapter guard cost more than proposed and the alternative in the vault was withdrawn after review. Open: nothing; a fix belongs with a change to `IPortfolio`.
+15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
