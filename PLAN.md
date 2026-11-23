@@ -5121,7 +5121,7 @@ The owner's word to go on. No contract changes in this step.
 
 **E7 on this line (2026-11-20).** The two commits were carried from the other line by cherry-pick. One change in code: `LienVault` holds this line's storage reentrancy guard, where the other line's is transient, and the test names that guard's error. The test counts and the benchmark figures in the E7 sections above are the other line's. On this line `npx hardhat test`: 2395 passing (2164 solidity, 231 nodejs), and 2396 (2164, 232) with the reconciler fix. Typecheck, Solhint and `forge fmt` clean, Slither 0 results, and the new Halmos property passes. Not run on this line: the benchmark, the reproducible build and the other Halmos suites.
 
-### A Besu network entry and a smoke run (proposed 2026-11-23, nothing built)
+### A Besu network entry and a smoke run (proposed 2026-11-23; the entry and the command built, the Besu run dropped)
 
 The owner asked for a `besu` network in `hardhat.config.ts` and one run of deploy, check and reconcile against a local Besu node. `v0.3.0-paris` was tagged without it. This is the proposal; nothing below is built.
 
@@ -5153,6 +5153,14 @@ The owner asked for a `besu` network in `hardhat.config.ts` and one run of deplo
 
 **Not known yet.** The Besu version to pin and the exact genesis keys for a London-only QBFT chain with no base fee are to be read from Besu's documentation before anything is written; they are not in this plan from memory.
 
+**As built, and where it stopped (2026-11-23).** The owner answered B1 to B6 as proposed, and then, with the code written, said not to add more for this and to call it done. So:
+
+- **Built:** the `besu` network in `hardhat.config.ts` (`BESU_RPC_URL` and `BESU_MNEMONIC` as configuration variables, 24 accounts), and `npm run smoke`, `smokeCommand` in `scripts/lib/smoke.ts`: one profile deployed, its stack file written, then `check` and `reconcile` on it; exit 0, 1 or 2 as the other commands.
+- **Smaller than proposed:** the command imports the test fixture's `deployProfile` in place of moving 400 lines out of the tests. The fixture sets the clock only on the simulated network now; nothing else in it changed.
+- **Tests:** three in `test/nodejs/smoke.test.ts`, written first and failing on the missing module: the `token` profile, the default profile, and the two refusals. `npx hardhat test`: 2403 passing (2168 solidity, 235 nodejs).
+- **Run over HTTP:** against a local `hardhat node` through the `besu` entry, the `token` profile deployed and both commands passed. That shows the command needs nothing only the simulated network has. It is not a Besu run.
+- **Not done, by the owner's word:** no genesis file, no pinned Besu, no run on a Besu node. Docker was not running on this machine. What was read from Besu's documentation for whoever does it: a London-only QBFT genesis takes `londonBlock: 0` and `zeroBaseFee: true`, each node starts with `--min-gas-price=0`, the code-size limit defaults to 24,576 bytes, and the current release was 26.11.1. B6 stands: not in CI.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5174,4 +5182,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 10. The control plane (E14): K1 to K4 answered as proposed on 2026-11-20, and built.
 11. `LienVault` (E7), the escrow: L1 to L6 answered as proposed on 2026-11-20, with two additions recorded above. Built, with its part, check, reconciler lines and page. Still counsel's: L1, the count of a fund with a statutory cap that lists the vault.
 12. Master and feeder (E6): the test found one gap, a class that deals while its master cannot price. M1 to M3 were answered as proposed on 2026-11-20, with four notes on the adapter. The profile, the check of the two credentials, the `accrue` keeper and the pages are built. Open: nothing for the owner.
-13. A Besu network entry and a smoke run (2026-11-23): proposed above, nothing built. Open: B1 to B6.
+13. A Besu network entry and a smoke run (2026-11-23): the entry and `npm run smoke` are built; the run on a Besu node was dropped on the owner's word. Open: nothing.
