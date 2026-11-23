@@ -384,8 +384,8 @@ CI runs the reproducibility check on pull requests into `main`. On a `v*` tag, `
 and attaches `release-build-<tag>.tar.gz` (manifest plus in-scope build-info, with its sha256) to the release as the
 council's reference.
 
-CI (`.github/workflows/ci.yml`) runs all of the above on every pull request and every push to `main`, except the
-reproducibility check, which runs on pull requests into `main` and, through `release.yml`, on `v*` tags.
+CI (`.github/workflows/ci.yml`) runs all of the above on every pull request and every push to `main` or `paris`, except the
+reproducibility check, which runs on pull requests into `main` or `paris` and, through `release.yml`, on `v*` tags.
 
 ## Deviations from the brief
 

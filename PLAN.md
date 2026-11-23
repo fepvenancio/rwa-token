@@ -5121,6 +5121,8 @@ The owner's word to go on. No contract changes in this step.
 
 **The audit package before a tag (2026-11-23).** The owner asked for the cleanup and then a release tag with the audit package. `SECURITY.md` is that package's index and had fallen behind E6 and E7: its scope now lists `Gated4626Adapter` and `LienVault`, §3 gains four entries (when a feeder class stops dealing, the fund's count and the lien vault, enforcement through `recover`, what a pledge cannot do), and a new §8 lists the questions that are counsel's (P27, L1, E9, personal data and the issuer's country). The tag itself is the owner's: a `v*` tag starts `release.yml`, which builds the reference archive and publishes a release.
 
+**CI on both lines (2026-11-23).** A review found that the `paris` line had no reproducible build in CI: the step ran only on pull requests into `main`, a push to `paris` ran nothing, and the script's memory fix had never been carried over, so a tag on `paris` could have failed in `release.yml`. The workflow file, identical on both lines, now runs on pushes to `main` or `paris` and builds reproducibly on pull requests into either; the job's name says so. The `paris` script gains the 4 GB heap this line's has. `SECURITY.md` and the README say what CI runs, and the interfaces row names the last re-pin, 2026-11-13.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.

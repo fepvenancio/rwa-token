@@ -42,7 +42,7 @@ In scope, all under `contracts/` (`.t.sol` files and `contracts/test/` are test 
 | Pricing | `nav/NavDesk` (immutable, not attested: it acts by the `SETTLER_ROLE` it holds), `nav/FeeModel` (immutable, attested as `FEE_MODEL`) |
 | Distribution | `distribution/Distributor` (immutable, one per token, not attested: it holds its own funding and asks the token for roles) |
 | Escrow | `escrow/LienVault` (immutable, no role table and no role on any token, not attested: it holds pledged tokens under liens, and asks a token for its `AGENT_ROLE` at call time for `recover` alone) |
-| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `contracts/test/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-05 for the shared core and the ERC-721 template; they are frozen again) |
+| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `contracts/test/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-13 for ERC-8473; an interface added since then for a new contract is pinned there too; they are frozen again) |
 
 Also in scope: `ignition/modules/{Core,CoreHandover,CoreParts,PartsHandover,Fund,Legos,Product,FundOpen,roles}.ts`,
 `ignition/parts.ts` and `ignition/profiles.ts`, which carry the deployment order, the parts a core deploys and their hand-over,
@@ -675,8 +675,8 @@ npm run verify:reproducible
 ```
 
 Tool versions: Node 24.21.0, Python 3.12.15, Hardhat 3.20.0, Foundry v1.8.1, slither 0.11.5, halmos 0.3.3,
-`@openzeppelin/upgrades-core` 1.46.0. CI (`.github/workflows/ci.yml`) runs all of them on every pull request and every push to `main`, except `verify:reproducible`, which runs on
-pull requests into `main` and, through `release.yml`, on every `v*` tag. Mythril is not used: it has no Cancun support
+`@openzeppelin/upgrades-core` 1.46.0. CI (`.github/workflows/ci.yml`) runs all of them on every pull request and every push to `main` or `paris`, except `verify:reproducible`, which runs on
+pull requests into `main` or `paris` and, through `release.yml`, on every `v*` tag. Mythril is not used: it has no Cancun support
 (TSTORE/TLOAD/MCOPY).
 
 ## 8. Open questions for counsel
