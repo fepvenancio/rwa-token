@@ -5119,6 +5119,8 @@ The owner's word to go on. No contract changes in this step.
 
 **7540 shares as collateral (2026-11-23).** Four tests in `LienVault.t.sol` on a real `Gated7540Vault`, `LienVault_AsyncVaultShares`. No code changed and none failed: they pin behaviour that was there. A pledged share is in the escrow and not in the holder's balance, so the holder cannot put it in a redemption request, and neither can an operator of the holder; a share in a redemption request is in the vault's own escrow, so it cannot be pledged; pledged shares stay in the supply a period is priced on and outside its redemptions; a lender that seizes leaves through a request of its own, and a released share is redeemed by its owner. The 7540's `maxRedeem` is about claimable requests and says nothing on pledged shares, unlike the 4626's. `npx hardhat test`: 2399 passing (2167 solidity, 232 nodejs).
 
+**The audit package before a tag (2026-11-23).** The owner asked for the cleanup and then a release tag with the audit package. `SECURITY.md` is that package's index and had fallen behind E6 and E7: its scope now lists `Gated4626Adapter` and `LienVault`, §3 gains four entries (when a feeder class stops dealing, the fund's count and the lien vault, enforcement through `recover`, what a pledge cannot do), and a new §8 lists the questions that are counsel's (P27, L1, E9, personal data and the issuer's country). The tag itself is the owner's: a `v*` tag starts `release.yml`, which builds the reference archive and publishes a release.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
