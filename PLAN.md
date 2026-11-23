@@ -5123,6 +5123,19 @@ The owner's word to go on. No contract changes in this step.
 
 **CI on both lines (2026-11-23).** A review found that the `paris` line had no reproducible build in CI: the step ran only on pull requests into `main`, a push to `paris` ran nothing, and the script's memory fix had never been carried over, so a tag on `paris` could have failed in `release.yml`. The workflow file, identical on both lines, now runs on pushes to `main` or `paris` and builds reproducibly on pull requests into either; the job's name says so. The `paris` script gains the 4 GB heap this line's has. `SECURITY.md` and the README say what CI runs, and the interfaces row names the last re-pin, 2026-11-13.
 
+### Review after the tags (2026-11-23): one fix in the hook, one in the 4626, one limit stated
+
+A review passed on by the owner after `v0.3.0` named two medium and four low findings. Each was checked against the code. L-01 to L-03 arrived a little later and ask for no code.
+
+- **M-01, real, fixed.** `ComplianceHook.onInstall` checked attestation only for a list in its data. With empty data it kept the list it held and asked nothing, so a rule revoked after it was listed went live again when the token installed that hook, against rule 12 and §4 (an installation is where attestation is checked). It needs a timelock operation, so the reach is small. The condition is gone: every rule is attested before it is told. One test, written first and failing: `test_WhenTheDataIsEmptyAndAHeldRuleIsNoLongerAttested_ItReverts`.
+- **L-04, real, fixed.** `Gated4626Management.collectFees` with nothing owed, or no idle money, emitted `FeesCollected` with zero and made a zero transfer, which a token that refuses zero transfers would revert. It returns before both now. One test, failing first: `test_WithNothingToPayACollectionMovesNothingAndEmitsNothing`. The interface's NatSpec is not touched.
+- **M-02, real, stated and not changed (owner decision).** A controller's carried redemption is walked through every gated period when it next acts, and nothing checkpoints it in between. At the 6,000 gas a period this plan measured, a 30m-gas block is about 5,000 gated periods for one silent controller. A permissionless `rollRequest` would bound it and would reopen `IGated7540Vault`; the owner chose to keep the interface frozen and state the limit in `SECURITY.md` §3.
+- **L-01, true, stated.** `ERC20CallValidator.MAX_PER_CALL` is judged call by call and `GuardedAccount.execute` takes a batch, so it is a bound on one call and no rate limit. The money can only reach the validator's one address. `SECURITY.md` §3 says so in the `GuardedAccount` entry.
+- **L-02, true, stated.** A 7540 deposit claim probes a mint to the controller before minting to the receiver, so at a full fund a new controller's claim is refused whatever receiver it names, and `recoverClaimable` is the way out. This is P27's consequence on the claim side; the P27 entry in `SECURITY.md` §3 gains the sentence.
+- **L-03, true, stated.** An attester's `setStatus` needs a record, so it cannot block an address before it registers; the registry's guardian can, with `blockSubject`. A new entry in `SECURITY.md` §3.
+- **Gates.** `npx hardhat test`: 2401 passing (2169 solidity, 232 nodejs). Typecheck, Solhint and `forge fmt` clean. Slither: 0 results, with one new suppression recorded in `SECURITY.md` §4 (the early return compares with zero). Halmos and the reproducible build were left to CI.
+- **What changes for a release.** The hook's and the 4626's second contract's code change, so their codehashes do, and the 4626's with it, since its constructor creates the second contract. Nothing is deployed, so nothing is re-attested; the tags `v0.3.0` and `v0.3.0-paris` do not have the fixes, and a tag that does is the owner's to ask for.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5144,3 +5157,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 10. The control plane (E14): K1 to K4 answered as proposed on 2026-11-20, and built.
 11. `LienVault` (E7), the escrow: L1 to L6 answered as proposed on 2026-11-20, with two additions recorded above. Built, with its part, check, reconciler lines and page. Still counsel's: L1, the count of a fund with a statutory cap that lists the vault.
 12. Master and feeder (E6): the test found one gap, a class that deals while its master cannot price. M1 to M3 were answered as proposed on 2026-11-20, with four notes on the adapter. The profile, the check of the two credentials, the `accrue` keeper and the pages are built. Open: nothing for the owner.
+13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.

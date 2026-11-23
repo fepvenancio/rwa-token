@@ -152,7 +152,8 @@ Further limits recorded during review:
 - **The investor cap does not hold a place for an open 7540 request** (outside review, 3.2 and 3.3; accepted by the owner
   for the first version, decision P27). A full `requestRedeem` takes the investor out of the count while the shares wait
   unburned in the escrow, and `requestDeposit` reserves no place. So when the fund fills up meanwhile, a reject that returns
-  the shares, or a deposit claim, is refused with `MAX_HOLDERS`. The agent's recovery always works, and delivering to an
+  the shares, or a deposit claim, is refused with `MAX_HOLDERS`. A claim probes a mint to the controller before it mints
+  to the receiver, so naming a receiver the fund already counts does not get a new controller's claim through. The agent's recovery always works, and delivering to an
   account that holds nothing puts the count above the cap, where it stays until investors leave. The mitigation is
   operational: the agent rejects deposit requests near the cap, and a monitor alerts when `Fund.holderCount()` is
   above `Fund.holderCap()`. Whether a redeeming investor still counts as a holder is for counsel. Pinned by
@@ -319,7 +320,7 @@ Further limits recorded during review:
   The guardian pauses while the timelock removes the component.
 - **`totalAssets` of the 7540 vault is indicative** (all shares at the last settlement's value); `preview*` revert, as
   ERC-7540 requires.
-- **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. A custodian that does not return money is an off-chain risk no contract covers.
+- **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. `ERC20CallValidator.MAX_PER_CALL` bounds one call and is no rate limit: `execute` takes a batch, so one transaction can make any number of transfers of that amount to the validator's one address, and so can many transactions. The money can only go to that address, which the timelock chose. A custodian that does not return money is an off-chain risk no contract covers.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
@@ -363,6 +364,11 @@ Further limits recorded during review:
   amount that buys nothing; `maxDeposit` and `maxRedeem` read 0 for it, as a claim of it would revert, and
   `recoverClaimable` clears it.
 
+- **An attester cannot block an address that has no record yet.** `setStatus` needs a record (`CredentialRegistry_NoRecord`),
+  so an attester that signed a credential off-chain and wants it dead before the subject registers has two ways: the
+  registry's guardian calls `blockSubject`, which works on an address with no record and makes any later registration read
+  as blocked; or the attester writes the record itself with `set` and then `setStatus(BLOCKED)`, which shows the subject as
+  active in between unless the two are one transaction.
 - **A credential holds no country.** A record has qualification bits, a validity and a standing. A jurisdiction group is a
   bit (`Quals.US_PERSON`, `Quals.EEA`), which a token's `requireAny` and `forbidAny` already read, so an offering restriction
   needs no rule, and the attester publishes only what a policy needs. Whether an address with a credential is still personal
@@ -450,6 +456,14 @@ Further limits recorded during review:
 - **A pledge is a plain transfer.** A holder inside its lockup cannot pledge, a token that lists `ExecutedOnlyRule` cannot
   be pledged at all, a `Gated1155` series cannot be pledged, and a distribution's list, built off-chain from balances,
   must credit pledgors from the liens (`lienCount()`, `lienOf`): nothing in the repository builds that list.
+- **A queued redemption is walked one period at a time, and nothing bounds the walk but time.** A settlement that takes
+  part of a period's redemptions carries the rest, and a controller's request is rolled through every such period when
+  that controller next acts, about 6,000 gas for each. Nothing stores the progress in between, and no one else can roll
+  it. A 30m-gas block is reached after about 5,000 gated periods in a row for one controller that never acts, over
+  thirteen years of daily dealing; a chain with no gas price has a higher limit. The agent's `rejectRedeemRequest` and
+  `recoverRedeemRequest` make the same walk. An operator that gates for years should have long-queued controllers act,
+  or reject and re-file their requests. A checkpoint anyone could call would need a new function on `IGated7540Vault`,
+  which stays frozen (owner decision, 2026-11-23).
 - **`pricedValue()` can read low and can revert.** An adapter that cannot be read counts as zero, so a reader must check
   `priceFresh()` as well. In the middle of a move the money is in neither place or in both, so `pricedValue()` reverts
   then, which stops anything pricing against a half-finished transfer. Pinned by
@@ -473,6 +487,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `PolicyGatedERC20Upgradeable` `forcedTransfer` | `reentrancy-events` | Event after `afterTransfer`; re-entry is blocked by `_move`'s guard and the hook is attested |
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
 | `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_takesFrozenTokens`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated721` `canTransfer`, `canTransferWithReason`, `_move`, `_frozenInTheWay` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |

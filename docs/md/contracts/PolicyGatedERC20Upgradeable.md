@@ -141,7 +141,7 @@ ERC-8473 calls the hook the token's policy. `installPolicy(_newPolicy, _data)` n
 
 The token then stores the hook, emits `PolicyChanged` and calls the hook's `onInstall(token, previous, data)`. If that call reverts, the installation reverts and the token keeps the hook it had. The installation holds the reentrancy guard of the movement path, so no movement can begin while `onInstall` runs.
 
-The hook keeps the rule list of each token itself. Data that is not empty is `abi.encode` of this token's ordered rule list, and the hook installs it in that call. With empty data the hook keeps the list it already holds for the token. If it holds none, it refuses every movement of the token with `NO_RULES` until the timelock, as the token's admin, sets the list with `setRules`.
+The hook keeps the rule list of each token itself. Data that is not empty is `abi.encode` of this token's ordered rule list, and the hook installs it in that call. With empty data the hook keeps the list it already holds for the token, and refuses the installation if a rule in it is no longer attested. If it holds none, it refuses every movement of the token with `NO_RULES` until the timelock, as the token's admin, sets the list with `setRules`.
 
 When the token is first set up, its initialiser installs the hook the same way, with `abi.encode(rules)` as the data, so the token is live with its policy as soon as it exists (`test_WhenInitialised_ItCallsOnInstallWithNoPreviousPolicyAndTheRuleList`). An empty list sends empty data, and the hook's state stands: with no rules, every movement is refused (`test_WhenNoInitialRulesAreGiven_TheInstallationCarriesNoData`). See [`PolicyGatedCoreUpgradeable`](PolicyGatedCoreUpgradeable.md#hook) and [`ComplianceHook`](ComplianceHook.md).
 
