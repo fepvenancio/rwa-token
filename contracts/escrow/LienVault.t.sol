@@ -25,6 +25,7 @@ import {CredentialRegistry} from 'contracts/identity/CredentialRegistry.sol';
 import {MockAsset} from 'contracts/test/MockAsset.sol';
 import {GatedToken} from 'contracts/tokens/GatedToken.sol';
 import {Gated4626Vault} from 'contracts/vaults/Gated4626Vault.sol';
+import {Gated7540Vault} from 'contracts/vaults/Gated7540Vault.sol';
 
 /// @notice A token that keeps one unit of every transfer
 contract FeeToken is ERC20 {
@@ -538,6 +539,129 @@ contract LienVault_VaultShares is LienVaultTest {
     _fund.redeem(_shares / 4, _lenderOne, _lenderOne);
     vm.stopPrank();
     assertEq(_asset.balanceOf(_lenderOne), 250e6);
+  }
+}
+
+/// @notice Shares of an asynchronous vault as collateral: a pledged share is in the escrow, so no request can take it
+contract LienVault_AsyncVaultShares is LienVaultTest {
+  bytes32 internal constant _SETTLER_ROLE = keccak256('SETTLER_ROLE');
+  uint256 internal constant _PAID = 1000e6;
+
+  Gated7540Vault internal _fund;
+  MockAsset internal _asset;
+  address internal _cash = makeAddr('cash');
+  uint256 internal _shares;
+
+  function setUp() public override {
+    super.setUp();
+    _asset = new MockAsset(6);
+    address _impl = address(new Gated7540Vault());
+    _registry.attest(_impl.codehash, IPolicyRegistry.AttestKind.IMPLEMENTATION, '');
+    _fund = Gated7540Vault(
+      _deployer.deploy(
+        'gASYNC',
+        _impl,
+        abi.encodeCall(
+          Gated7540Vault.initialize,
+          (
+            IERC20(address(_asset)),
+            'Async fund',
+            'gASYNC',
+            address(this),
+            _guardian,
+            address(_registry),
+            address(_hook),
+            _rules
+          )
+        ),
+        address(_hook),
+        _rules
+      )
+    );
+    _rule.setPolicy(address(_fund), Quals.KYC, 0, 0, 1);
+    _fund.grantRole(_SETTLER_ROLE, address(this));
+    vm.prank(_cash);
+    _asset.approve(address(_fund), type(uint256).max);
+
+    // Alice pays in, the period is dealt at par, and she claims her shares.
+    _asset.mint(_alice, _PAID);
+    vm.startPrank(_alice);
+    _asset.approve(address(_fund), type(uint256).max);
+    _fund.requestDeposit(_PAID, _alice, _alice);
+    vm.stopPrank();
+    _settle(0);
+    vm.startPrank(_alice);
+    _shares = _fund.deposit(_PAID, _alice, _alice);
+    _fund.approve(address(_vault), type(uint256).max);
+    vm.stopPrank();
+  }
+
+  function _settle(
+    uint256 _nav
+  ) internal {
+    _fund.closePeriod();
+    _fund.settlePeriod(_nav, 0, _cash, address(0), type(uint256).max);
+  }
+
+  function test_PledgedSharesCannotJoinARedemptionRequest() public {
+    assertEq(_shares, _PAID * 1e6);
+    vm.prank(_alice);
+    uint256 _lienId = _vault.pledge(address(_fund), _shares / 4, _lenderOne);
+    uint256 _free = _shares - _shares / 4;
+
+    vm.startPrank(_alice);
+    vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, _alice, _free, _free + 1));
+    _fund.requestRedeem(_free + 1, _alice, _alice);
+    _fund.requestRedeem(_free, _alice, _alice);
+    vm.stopPrank();
+
+    // The pledged shares stay in the supply the period is priced on, and outside its redemptions.
+    _settle(_PAID);
+    assertEq(_fund.claimableRedeemRequest(0, _alice), _free);
+    assertEq(_fund.balanceOf(address(_vault)), _shares / 4);
+    assertEq(_vault.totalPledged(address(_fund)), _shares / 4);
+    vm.prank(_alice);
+    uint256 _assets = _fund.redeem(_free, _alice, _alice);
+    assertApproxEqAbs(_assets, 750e6, 1);
+
+    // The lender takes the shares and leaves through a request of its own.
+    vm.startPrank(_lenderOne);
+    _vault.seize(_lienId, _shares / 4);
+    _fund.requestRedeem(_shares / 4, _lenderOne, _lenderOne);
+    vm.stopPrank();
+    _settle(_PAID - _assets);
+    vm.prank(_lenderOne);
+    assertApproxEqAbs(_fund.redeem(_shares / 4, _lenderOne, _lenderOne), 250e6, 1);
+  }
+
+  function test_SharesInARedemptionRequestCannotBePledged() public {
+    vm.startPrank(_alice);
+    _fund.requestRedeem(_shares, _alice, _alice);
+    vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, _alice, 0, 1));
+    _vault.pledge(address(_fund), 1, _lenderOne);
+    vm.stopPrank();
+  }
+
+  function test_ReleasedSharesCanBeRedeemedByTheirOwner() public {
+    vm.prank(_alice);
+    uint256 _lienId = _vault.pledge(address(_fund), _shares, _lenderOne);
+    vm.prank(_lenderOne);
+    _vault.release(_lienId, _shares);
+    vm.prank(_alice);
+    _fund.requestRedeem(_shares, _alice, _alice);
+    _settle(_PAID);
+    vm.prank(_alice);
+    assertApproxEqAbs(_fund.redeem(_shares, _alice, _alice), _PAID, 1);
+  }
+
+  function test_AnOperatorOfTheHolderCannotRequestPledgedShares() public {
+    vm.startPrank(_alice);
+    _fund.setOperator(_bob, true);
+    _vault.pledge(address(_fund), _shares, _lenderOne);
+    vm.stopPrank();
+    vm.prank(_bob);
+    vm.expectRevert(abi.encodeWithSelector(IERC20Errors.ERC20InsufficientBalance.selector, _alice, 0, 1));
+    _fund.requestRedeem(1, _alice, _alice);
   }
 }
 
