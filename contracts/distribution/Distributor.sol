@@ -141,6 +141,9 @@ contract Distributor is IDistributor {
     if (!_d.approved) revert Distributor_NotApproved();
     if (block.timestamp <= _d.expiry) revert Distributor_NotExpired();
     uint256 _left = _d.total - _d.claimed;
+    // Nothing left, as after an earlier sweep or when everything was claimed: nothing to move and nothing to announce.
+    // slither-disable-next-line incorrect-equality
+    if (_left == 0) return;
     _d.claimed = _d.total;
     emit DistributionSwept(_id, _left);
     _d.asset.safeTransfer(_d.funder, _left);

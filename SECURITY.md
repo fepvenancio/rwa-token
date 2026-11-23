@@ -364,12 +364,28 @@ Further limits recorded during review:
   of a basis point of 100m shares at 12 decimals. A controller whose whole request rounds to nothing keeps a claimable
   amount that buys nothing; `maxDeposit` and `maxRedeem` read 0 for it, as a claim of it would revert, and
   `recoverClaimable` clears it.
+- **A controller that claims by the other side in tiny parts can use up one side first.** A claim given what is owed
+  (`mint`, `withdraw`) rounds what it consumes of what was paid up, so many claims of one unit can bring what was paid to
+  zero while something is still owed: with 3 paid and 10 owed, three claims of one unit leave 0 and 7. Only the
+  controller can do it, and each such claim costs it more than its share. Nothing is lost: `maxMint` and `maxWithdraw`
+  still read the 7 and a claim by that side delivers it, as does `recoverClaimable`. But `claimableDepositRequest`,
+  `claimableRedeemRequest`, `maxDeposit` and `maxRedeem` read zero, so `SignedExit.claimFor` and the claims keeper pass
+  that controller by.
+- **A gated period leaves a few share units nobody owns.** What each controller carries into the next period rounds
+  down, so the parts sum to a little less than the next book holds: under one share unit for each controller in the
+  period. Those units are burned at the next full fill with the rest of the book, and the cash they are owed stays in the
+  vault, claimable by no one. A share unit is a millionth of a raw unit of the asset at par, so this is smaller than the
+  dust above.
 
 - **An attester cannot block an address that has no record yet.** `setStatus` needs a record (`CredentialRegistry_NoRecord`),
   so an attester that signed a credential off-chain and wants it dead before the subject registers has two ways: the
   registry's guardian calls `blockSubject`, which works on an address with no record and makes any later registration read
   as blocked; or the attester writes the record itself with `set` and then `setStatus(BLOCKED)`, which shows the subject as
   active in between unless the two are one transaction.
+- **A distributor trusts the amounts of a transfer.** `approve` pulls the total from the funder and does not compare its
+  balance before and after, so an asset that keeps a fee on transfer would leave a distribution short, and its last
+  claims would be paid from another distribution of the same asset or fail. A distribution's asset must move what it is
+  asked to move. `sweep` with nothing left moves nothing and emits nothing.
 - **A credential holds no country.** A record has qualification bits, a validity and a standing. A jurisdiction group is a
   bit (`Quals.US_PERSON`, `Quals.EEA`), which a token's `requireAny` and `forbidAny` already read, so an offering restriction
   needs no rule, and the attester publishes only what a policy needs. Whether an address with a credential is still personal
@@ -501,6 +517,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
 | `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_takesFrozenTokens`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
+| `Distributor.sweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated721` `canTransfer`, `canTransferWithReason`, `_move`, `_frozenInTheWay` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
