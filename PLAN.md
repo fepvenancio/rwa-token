@@ -5136,6 +5136,50 @@ A review passed on by the owner after `v0.3.0` named two medium and four low fin
 - **Gates.** `npx hardhat test`: 2401 passing (2169 solidity, 232 nodejs). Typecheck, Solhint and `forge fmt` clean. Slither: 0 results, with one new suppression recorded in `SECURITY.md` §4 (the early return compares with zero). Halmos and the reproducible build were left to CI.
 - **What changes for a release.** The hook's and the 4626's second contract's code change, so their codehashes do, and the 4626's with it, since its constructor creates the second contract. Nothing is deployed, so nothing is re-attested; the tags `v0.3.0` and `v0.3.0-paris` do not have the fixes, and a tag that does is the owner's to ask for.
 
+### Follow-up to the review (proposed 2026-11-23, nothing built)
+
+The same review ranked eleven limits that `SECURITY.md` already states and asked which to change. Each was checked against the code: nine are true as stated, two are partly wrong (below). This is the proposal for the ones worth changing. Nothing here is built.
+
+**F1. A target that reads nothing is not fresh (`ERC4626Adapter`), proposed.**
+
+- *The fault.* While a target reads zero for the adapter's shares and still answers, the vault stops dealing and writes nothing down. Anyone can then send the portfolio one unit more than the fees owed and call `accrue()`: the zero becomes a low read, the count writes the price down to it and closes deposits for good, and the value comes back only at `maxRate`. A donation of half the counted value keeps deposits open, and whoever deposits then takes about half of the holders' recovery. Both are in `SECURITY.md` §3 with the figures of a run.
+- *The change.* In `ERC4626Adapter._read`: when the adapter holds shares, their value reads zero, and the target's `totalAssets()` is zero or cannot be read, the read is no answer, so `fresh()` is false. The portfolio then gives no fresh price, the vault holds its last counted value and stops dealing, and no donation changes that. A few dust shares on a healthy target still read as fresh, because the target's `totalAssets()` is not zero.
+- *What it costs.* A target that really lost everything reads the same as one that is down. Today the vault counts that loss at once and keeps dealing on what is left. With the change it stops dealing until the timelock writes the adapter off, which `writeOffAdapter` allows for an adapter that is not fresh. That is a day in which nobody can leave a vault that still holds other money. It is the safer side: a loss of everything in one target is the case where a price nobody has looked at should not be dealt on.
+- *What it does not cover.* A target that reads very little, not nothing. That is a low read, counts at once, and stays a stated limit.
+- *No interface changes.* The adapter's code does, so its attested codehash does, and `Gated4626Adapter` inherits it.
+- *Tests first:* one dust share on a healthy target stays fresh; a target reading zero is not fresh, the vault reads its last value and refuses a deposit and a withdrawal; a donation to the portfolio during that read changes neither; when the target answers again the price is the one before; a zero read with no shares held is still fresh (an empty adapter).
+
+**F2. The guardian revokes the hot roles (`PolicyGatedCoreUpgradeable`), the owner's to decide.**
+
+- *The fault.* `burn` and `forcedTransfer` are FORCED and not stopped by the pause. A stolen `BURNER_ROLE` or `AGENT_ROLE` key keeps working while the token is paused, and only the timelock can revoke it, a day later.
+- *What exists.* The post-deploy check already refuses `MINTER_ROLE`, `BURNER_ROLE`, `AGENT_ROLE` and a fund's `SETTLER_ROLE` on anything but a Safe with a threshold of two or more, unless the profile names an exception. The review missed that.
+- *The change, if wanted.* `revokeRole` lets a `GUARDIAN_ROLE` holder revoke `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`, as it lets the recovery timelock revoke the guardian. It grants nothing. It fits "the guardian can only stop things".
+- *What it costs.* A stolen guardian key can strip those roles from every token until the timelock grants them back, which stops minting and enforcement for a day: the same class of harm as its pause, and the recovery timelock removes that guardian. The base's code changes, so every template's implementation does. §4 of the brief changes with it.
+- *No interface changes:* `revokeRole` is OpenZeppelin's.
+
+**F3. Two statements in `SECURITY.md`, proposed.**
+
+- `LienVault.recover` is a plain transfer, so it fails while the token is paused: enforcement on a pledged token during a pause needs the unpause first, through the timelock. It also fails to an account the fund would count at a full fund. The review adds "outside a settlement window", which is wrong: that rule judges executed intents only.
+- A feeder class closes with its master when its own counted value falls by more than half, with no timelock, because the views read closed as soon as a count would. The review says feeder deposits stay open for a day; that is true only for a class whose own fall is half or less, as for any vault. Read from the code; a test goes with the statement.
+
+**F4. The check flags a management fee on a coarse asset, proposed.** A count restarts the fee clock and the fee rounds down, so on an asset with two decimals a fund of up to about 31.5 million at 1% pays no management fee to anyone who calls `accrue()` every second, and on a chain with no gas price that costs nothing. The post-deploy check refuses a `Gated4626Vault` whose fee model charges a management fee on an asset with fewer than six decimals, unless the profile names it. No contract changes. A fix in the vault, carrying what rounds away, is not proposed: §3 says why holding the clock is not one.
+
+**F5. A sweep on `LienVault`, the owner's to decide.** Tokens that reach the vault outside a pledge stay there. `sweepSurplus(token, to)` for the balance above `totalPledged(token)` is well defined, and needs a caller with a reason to hold that power (the token's `AGENT_ROLE`, asked at call time, as `recover`). It adds a function to `ILienVault`, which is frozen.
+
+**Not proposed.** The fund's cap as a statutory cap (P27, L1, no recount) is counsel's. The gate's over-requesting, one mark for all investors, the opaque ERC-3009 nonce, the per-call cap and the operations key are stated and stay.
+
+**Questions for the owner.**
+
+| | Question | Proposed |
+|---|---|---|
+| F1 | The adapter guard, with the day's stop on a real total loss in one target? | Yes |
+| F2 | The guardian revokes `MINTER_ROLE`, `BURNER_ROLE`, `AGENT_ROLE` with no delay? | Yes, if a change to the base after `v0.3.0` is acceptable |
+| F3 | The two statements, with the two corrections? | Yes |
+| F4 | The check, and at six decimals? | Yes |
+| F5 | Reopen `ILienVault` for a sweep? | No for now: state it and keep the interface |
+
+Each of F1 and F2 is its own pull request on `main` with its port to `paris`, tests first. F3 and F4 ride with F1.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5158,3 +5202,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 11. `LienVault` (E7), the escrow: L1 to L6 answered as proposed on 2026-11-20, with two additions recorded above. Built, with its part, check, reconciler lines and page. Still counsel's: L1, the count of a fund with a statutory cap that lists the vault.
 12. Master and feeder (E6): the test found one gap, a class that deals while its master cannot price. M1 to M3 were answered as proposed on 2026-11-20, with four notes on the adapter. The profile, the check of the two credentials, the `accrue` keeper and the pages are built. Open: nothing for the owner.
 13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
+14. Follow-up to the review (2026-11-23): proposed above, nothing built. Open: F1 to F5.
