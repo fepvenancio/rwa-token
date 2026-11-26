@@ -292,9 +292,12 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     _requireThirdPartyEligible(_caller, _receiver);
     Gated4626Storage storage $ = _getGated4626Storage();
     address _portfolio = $.portfolio;
-    if (_portfolio != address(0)) $.last += _assets;
     super._deposit(_caller, _receiver, _assets, _shares);
-    if (_portfolio != address(0)) IERC20(asset()).safeTransfer(_portfolio, _assets);
+    if (_portfolio == address(0)) return;
+    IERC20(asset()).safeTransfer(_portfolio, _assets);
+    // Counted last, once the money is where the count looks for it. Credited before the pull, an asset that calls its
+    // sender back would let a count run in between and write the deposit off again.
+    $.last += _assets;
   }
 
   /**
