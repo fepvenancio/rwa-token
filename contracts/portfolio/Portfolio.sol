@@ -291,6 +291,8 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     ASSET.safeTransfer(_adapter, _assets);
     // The guard is held, the adapter is attested, and the change can only be measured after the call.
     // slither-disable-start reentrancy-benign,reentrancy-events
+    // The linter names `_status`, the storage reentrancy guard's own variable: the guard is what is held here.
+    // forge-lint: disable-next-line(reentrancy-no-eth)
     _plug.allocate(_assets);
 
     uint256 _added = _assets;
@@ -326,6 +328,8 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     uint256 _idle = ASSET.balanceOf(address(this));
     // The guard is held, the adapter is attested, and what arrived can only be measured after the call.
     // slither-disable-start reentrancy-benign,reentrancy-events,reentrancy-balance
+    // The linter names `_status`, the storage reentrancy guard's own variable: the guard is what is held here.
+    // forge-lint: disable-next-line(reentrancy-no-eth)
     _plug.deallocate(_assets);
     uint256 _received = ASSET.balanceOf(address(this)) - _idle;
     if (_received < _assets) revert Portfolio_ShortReturn(_adapter, _assets, _received);

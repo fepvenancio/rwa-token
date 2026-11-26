@@ -9,15 +9,15 @@
     "build": "hardhat build",
     "check": "hardhat run scripts/check.ts",
     "keeper": "hardhat run scripts/keeper.ts",
-    "fmt:check": "forge fmt --check contracts",
+    "fmt:check": "forge fmt --check contracts test",
     "lint:sol": "solhint --max-warnings 0 'contracts/**/*.sol'",
     "reconcile": "hardhat run scripts/reconcile.ts",
     "smoke": "hardhat run scripts/smoke.ts",
-    "slither": "forge clean && forge build --build-info --skip test 'contracts/test/**' && slither . --ignore-compile",
+    "slither": "forge clean && forge build --build-info --skip 'test/**' && slither . --ignore-compile",
     "test": "hardhat test",
     "test:halmos": "halmos --forge-build-out forge-out --match-contract 'Halmos$' --solver-timeout-assertion 0",
     "typecheck": "tsc --noEmit",
-    "validate:upgrades": "rm -rf forge-upgrades forge-upgrades-cache && forge build --build-info --extra-output storageLayout --out forge-upgrades --cache-path forge-upgrades-cache --skip './contracts/**/*.t.sol' && openzeppelin-upgrades-core validate forge-upgrades/build-info --exclude 'contracts/test/**'",
+    "validate:upgrades": "rm -rf forge-upgrades forge-upgrades-cache && forge build --build-info --extra-output storageLayout --out forge-upgrades --cache-path forge-upgrades-cache --skip './test/**' && openzeppelin-upgrades-core validate forge-upgrades/build-info",
     "verify:reproducible": "node scripts/verify-reproducible.ts"
   },
   "devDependencies": {

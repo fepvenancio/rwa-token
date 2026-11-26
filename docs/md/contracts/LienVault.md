@@ -94,4 +94,4 @@ Any other caller gets `LienVault_Unauthorized`. A zero address, a zero amount, o
 ## Source and tests
 
 - Contract: `contracts/escrow/LienVault.sol`, interface `ILienVault.sol`
-- Tests: `LienVault.t.sol` on a real token behind the credential registry, its rule, the holder restriction rule and the hook, with `invariant_TheBalanceCoversTheLiensAndTheSumsAgree`; `contracts/test/halmos/LienVaultHalmos.t.sol`; and `test/nodejs/lien.test.ts` for the part, the check, the fund's count, the minimum and the reconciler
+- Tests: `LienVault.t.sol` on a real token behind the credential registry, its rule, the holder restriction rule and the hook, with `invariant_TheBalanceCoversTheLiensAndTheSumsAgree`; `test/solidity/halmos/LienVaultHalmos.t.sol`; and `test/nodejs/lien.test.ts` for the part, the check, the fund's count, the minimum and the reconciler
