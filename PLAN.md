@@ -5219,6 +5219,38 @@ The owner passed on a review of both `v0.3.1` tags and asked for what needs fixi
 - **I-01, left.** The reconciler reads every lien by id, closed ones too. It is a read on a private chain; a log-based read would bring back the first-block problem the distribution read avoids.
 - **I-02, wrong for this line's twin.** The review says no `besu` network exists. `paris` has had one since its smoke command; `main` has none because its build cannot run on such a chain.
 
+### Tests out of `contracts/`, and a clean build (proposed 2026-11-26, nothing built)
+
+The owner ran `forge build`, saw thousands of warnings, and asked for two things: fix the ones in shipped code and not in tests, and move the `.t.sol` files to the tests folder, because tests among the sources only add noise. This is the proposal; nothing below is built.
+
+**What the build says today, on both lines.**
+
+- The compiler gives shipped code no warning at all. Its 11 warnings are in tests: eight functions that could be `view`, three shadowed names.
+- Everything else comes from the linter forge 1.8.1 runs on every build, which nothing here configures: about 5,700 findings a line, about 5,400 of them in tests and mocks.
+- The 270 or so in shipped code were read. None is a defect. They are loop counters that start at zero, booleans returned in a tuple, bounded casts, deadlines compared with the block time, events after calls made under the reentrancy guard, bounded loops, and five "state changed without an event" that each emit one. On `paris` four more flag the storage reentrancy guard's own variable.
+
+**What moving the tests does and does not do.** `forge build` compiles and lints a test wherever it sits, so the move alone removes no warning. What removes them is a `[lint]` setting that leaves tests out. The move makes that setting one path, and makes four other filters one path too: Slither's, the upgrade check's, the reproducible build's and Solhint's, which today each carry their own pattern for "not a test".
+
+**Proposed.**
+
+1. **The move.** Every `.t.sol` goes from `contracts/<area>/` to `test/solidity/<area>/`, 59 files, the Halmos properties among them. `test/` is where Hardhat 3 looks for Solidity tests by default, and `test/nodejs/` is already there. A test imports another by a path from the root, so those paths change and `remappings.txt` gains one line. The mocks, `Helpers.sol` and the harness stay in `contracts/test/`: the Node tests deploy mocks by name, which needs them among the sources.
+2. **The brief.** Rule 5 says a contract ships with its `.t.sol` next to it, and rule 16 says that where Wonderland's layout and the brief differ the brief wins on exactly this. Both change: every contract ships with a `.t.sol` under `test/solidity/`, in the folder of the same name. §3's layout, the README and the six pages that give a test's full path follow. The 58 mentions by file name stay as they are.
+3. **The linter, by setting and not by editing contracts.** A `[lint]` section in `foundry.toml` on both lines: `ignore` for `test/` and `contracts/test/`, and `exclude_lints` for the rules that are false here as a class, each with its reason in `SECURITY.md` §4 beside Slither's. A finding that is one of a kind gets a `forge-lint` comment on its line with the reason, as Slither's and Aderyn's have. The aim is a build that prints nothing, so a new finding stands out.
+4. **No contract's code changes.** Rewriting `uint256 _i;` as `uint256 _i = 0;` or naming a literal would quiet the linter and change sources the tags were cut from, for no change in behaviour. Comments do not change the bytecode, since the build has no metadata hash; the reproducible build's manifest is compared with `v0.3.1`'s to show it.
+
+**How it is checked.** The same number of tests passes as before (2409 and 2413), `npm run slither`, `validate:upgrades` and `verify:reproducible` pass with their simpler filters, the manifest's code hashes equal the tag's, and `forge build` prints no warning.
+
+**Questions for the owner.**
+
+| | Question | Proposed |
+|---|---|---|
+| T1 | Where do the tests go? | `test/solidity/<area>/`, beside `test/nodejs/`. The other reading of "the tests folder" is `contracts/test/`, which is still inside the sources |
+| T2 | Do the mocks and helpers move too? | No: they stay in `contracts/test/`, left out of the linter by path |
+| T3 | Change rule 5 and rule 16 of the brief? | Yes, as above |
+| T4 | Quiet the shipped-code findings by setting and comment, with no contract code changed? | Yes. The alternative is to edit the contracts, which changes the sources and asks for new tags |
+| T5 | The 11 compiler warnings in tests? | Leave them: the owner said not tests. They are eight `view` hints and three shadowed names |
+| T6 | Both lines? | Yes, built on `main` and ported, as always |
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5243,3 +5275,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
 14. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. F1 is not built: the adapter guard cost more than proposed and the alternative in the vault was withdrawn after review. Open: nothing; a fix belongs with a change to `IPortfolio`.
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
+16. Tests out of `contracts/`, and a clean build (2026-11-26): proposed above, nothing built. Open: T1 to T6.
