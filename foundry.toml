@@ -13,6 +13,9 @@ optimizer_runs = 200
 bytecode_hash = 'none'
 # Hardhat resolves npm packages itself; forge needs forge-std's src/ mapped explicitly.
 remappings = ['forge-std/=node_modules/forge-std/src/']
+# forge would otherwise link a test under `test/` to what it deploys at run time, through a cheatcode Halmos does not
+# have: every Halmos property would fail in `setUp`.
+dynamic_test_linking = false
 
 [fmt]
 line_length = 120
