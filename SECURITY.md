@@ -340,6 +340,20 @@ Further limits recorded during review:
   `FeeModel.t.sol::FeeModel_CatchUp`, `NavDesk.t.sol::NavDesk_SoftHurdle` and
   `test_ASoftHurdleCarriesItsCatchUpAcrossCounts`.
 - **A signed entry's minimum protects only on a 4626.** A 7540 request has no price yet, so `SignedEntry` refuses a request that names one, and the investor's protection is the period's approved price. A permit is not bound to one entry the way an ERC-3009 authorization is: a permit left unspent can pay for another entry of the same investor, which that investor also signed. A relayer can hold a signed entry back until its deadline, so a short deadline is the investor's control; `cancelEntry` needs a transaction.
+- **A vault's asset is trusted to be a plain token.** Two things about it are outside the contracts.
+  - *It may refuse an address.* A settlement pays the fee to the fee recipient and nets cash with the cash account, both
+    by transfers the asset can refuse. If the asset's issuer blocks either address, every `settlePeriod` reverts, and
+    investors of that period are not dealt until the timelock names another recipient (a new `FeeModel`) or another cash
+    account (`NavDesk.setSettings`) and the proposal is made again. Nothing is lost. `refundRequest` returns requests
+    that never settled. The same holds for a 4626's fee recipient in `collectFees`, which stops fees and nothing else.
+    An issuer that uses an asset with a blocklist keeps those two addresses in good standing, and knows the path.
+  - *It should not call anyone back when it moves.* An asset with transfer hooks, as ERC-777, gives the payer or the
+    receiver control in the middle of a deposit or a payout. A review found one place where that mattered: a 4626
+    with a portfolio credited a deposit to its counted value before it pulled the asset, so a count made from inside
+    the pull wrote the deposit off again and the vault carried that money uncounted, to be bought into cheaply. It now
+    credits last, after the money is in the portfolio
+    (`Gated4626VaultPortfolio.t.sol::test_ACountFromInsideThePullLeavesTheDepositCounted`). No other path was found,
+    and none is promised: an asset with hooks is not a supported asset.
 - **Who holds `SETTLER_ROLE` sets the price.** The vault takes whatever `settlePeriod` is given, and the holder can name any
   cash account that approved the vault. So the role belongs to a `NavDesk`, where two people approve every price and a
   cooldown gives the guardian time to cancel. The timelock can grant it to anyone: that is delayed and visible, not

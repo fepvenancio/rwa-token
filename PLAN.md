@@ -5265,6 +5265,17 @@ The owner answered: T1 yes, `test/solidity/`; T2 the mocks move too, to a `mocks
 - **The brief.** Rule 5 names `test/solidity/`; rule 16 no longer lists the test layout as a point where the brief differs from Wonderland's; §3 and §6 follow. The README, `SECURITY.md` §2 and two pages name the new paths.
 - **Checked.** `npx hardhat test`: 2409 passing (2175 solidity, 234 nodejs), the same count as before the move. Typecheck, Solhint and `forge fmt` clean; Slither 0 results; the upgrade check passes; the reproducible build passes and its manifest equals the one built from the commit before, contract by contract, so no code hash moved.
 
+### An AI audit of the `paris` line (2026-11-26): one order changed, two requirements stated
+
+The owner had `solidity-auditor` run in its deep mode on the `paris` line, 44 contracts, four vector scans and one adversarial pass. Nothing reached its reporting threshold of 75. Three findings came in below it, each checked against the code, and the owner asked for the third fixed in code and the first and third stated.
+
+- **Finding 3, fixed.** With a portfolio plugged, `Gated4626Vault._deposit` added the deposit to `last` and then pulled the asset. An asset that calls its sender back during the pull, as ERC-777 does, could have a count run in between: the count saw a value credited that had not arrived, wrote `last` back down, and the deposit then sat in the portfolio uncounted until the rate limit let it through, with the shares priced below their worth meanwhile. `_deposit` now pulls, forwards and credits last. A test with a hooked asset, written first and failing with the deposit missing from `lastCounted()`. No interface changes; the 4626's code changes.
+- **Finding 1, stated.** An asset that can refuse an address stalls `settlePeriod` through the fee recipient or the cash account until the timelock names another. `SECURITY.md` §3.
+- **Finding 3's requirement, stated.** An asset with transfer hooks is not a supported asset. `SECURITY.md` §3.
+- **Finding 2** is the distributor and a fee-on-transfer asset, stated since the second review.
+- **Withdrawals were read for the same order** and need no change: `last` falls, the portfolio raises, the vault pulls, shares burn, and only then is the receiver paid, so a call from the receiver finds the books already settled.
+- **Gates.** `npx hardhat test`: 2410 passing (2176 solidity, 234 nodejs). Typecheck, Solhint and `forge fmt` clean, Slither 0 results. Halmos and the reproducible build left to CI.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5290,3 +5301,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 14. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. F1 is not built: the adapter guard cost more than proposed and the alternative in the vault was withdrawn after review. Open: nothing; a fix belongs with a change to `IPortfolio`.
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
 16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.
+17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
