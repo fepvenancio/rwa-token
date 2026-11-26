@@ -5219,7 +5219,7 @@ The owner passed on a review of both `v0.3.1` tags and asked for what needs fixi
 - **I-01, left.** The reconciler reads every lien by id, closed ones too. It is a read on a private chain; a log-based read would bring back the first-block problem the distribution read avoids.
 - **I-02, wrong for this line's twin.** The review says no `besu` network exists. `paris` has had one since its smoke command; `main` has none because its build cannot run on such a chain.
 
-### Tests out of `contracts/`, and a clean build (proposed 2026-11-26, nothing built)
+### Tests out of `contracts/`, and a clean build (proposed 2026-11-26; built the same day, see below)
 
 The owner ran `forge build`, saw thousands of warnings, and asked for two things: fix the ones in shipped code and not in tests, and move the `.t.sol` files to the tests folder, because tests among the sources only add noise. This is the proposal; nothing below is built.
 
@@ -5251,6 +5251,18 @@ The owner ran `forge build`, saw thousands of warnings, and asked for two things
 | T5 | The 11 compiler warnings in tests? | Leave them: the owner said not tests. They are eight `view` hints and three shadowed names |
 | T6 | Both lines? | Yes, built on `main` and ported, as always |
 
+### Tests out of `contracts/`, as built (2026-11-26)
+
+The owner answered: T1 yes, `test/solidity/`; T2 the mocks move too, to a `mocks/` folder; T4 fix what is a proper finding; T5 leave the tests' own warnings; T6 both lines, and a fixed `paris` release after it.
+
+- **The move.** 78 files: every `.t.sol` to `test/solidity/<area>/`, the three guards to `test/solidity/`, the Halmos properties to `test/solidity/halmos/`, and the 19 mocks and helpers to `test/mocks/`. `contracts/` now holds only what ships. 49 files had an import rewritten, and `remappings.txt` gains `test/=test/`. Git records them as renames.
+- **The mocks stay deployable.** The Node tests deploy mocks by name, which needs them among the sources. Hardhat lists `test/mocks` as a second sources path for exactly this, and treats every other `.sol` under `test/` as a test.
+- **Five filters became one path.** Slither's build and its `filter_paths`, the upgrade check, the reproducible build and Solhint each carried a pattern for "not a test". Each now names `test/`. The reproducible build's in-scope rule is `contracts/` and nothing else.
+- **T4: no proper finding, so no contract changed.** The 270 or so findings in shipped code were read again with that question. None is a defect; the one that looks like a missing declaration, the 7540 and ERC-7575, is a recorded decision. So the linter is set, not obeyed: `foundry.toml` leaves `test/` out and excludes the rules whose every finding here is false, and `SECURITY.md` §4 gives the reason for each. `forge lint` now prints nothing, and every other rule is still on.
+- **What a build still prints.** The compiler's 11 warnings in tests, left as the owner said.
+- **The brief.** Rule 5 names `test/solidity/`; rule 16 no longer lists the test layout as a point where the brief differs from Wonderland's; §3 and §6 follow. The README, `SECURITY.md` §2 and two pages name the new paths.
+- **Checked.** `npx hardhat test`: 2409 passing (2175 solidity, 234 nodejs), the same count as before the move. Typecheck, Solhint and `forge fmt` clean; Slither 0 results; the upgrade check passes; the reproducible build passes and its manifest equals the one built from the commit before, contract by contract, so no code hash moved.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5275,4 +5287,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 13. Review after the tags (2026-11-23): M-01 and L-04 fixed, M-02 stated in `SECURITY.md` by the owner's choice. L-01 to L-03 stated there too. Open: whether to tag again.
 14. Follow-up to the review (2026-11-23): F3 and F4 built, F5 declined, F2 its own pull request. F1 is not built: the adapter guard cost more than proposed and the alternative in the vault was withdrawn after review. Open: nothing; a fix belongs with a change to `IPortfolio`.
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
-16. Tests out of `contracts/`, and a clean build (2026-11-26): proposed above, nothing built. Open: T1 to T6.
+16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.

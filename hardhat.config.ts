@@ -23,6 +23,9 @@ const compiler = {
 
 export default defineConfig({
   plugins: [hardhatToolboxViemPlugin, hardhatKeystore],
+  // The mocks live with the tests and are still sources: the Node tests deploy them by name. Every `.sol` file under
+  // `test/` that is not under a sources path is a Solidity test.
+  paths: { sources: ["contracts", "test/mocks"] },
   networks: {
     // The deployment tests give each function its own key, and there are more of them than the default twenty.
     default: { type: "edr-simulated", accounts: { count: 24 } },

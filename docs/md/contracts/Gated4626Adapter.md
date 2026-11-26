@@ -76,4 +76,4 @@ Its code hash is not the plain adapter's, so the council attests it separately (
 ## Source and tests
 
 - Contract: `contracts/portfolio/Gated4626Adapter.sol`, over `ERC4626Adapter.sol`; no interface of its own
-- Tests: `Gated4626Adapter.t.sol` (a mocked vault and portfolio), `contracts/vaults/MasterFeeder.t.sol` (a real master and two classes), and `test/nodejs/legos.test.ts` and `control.test.ts` for the `master-feeder` profile
+- Tests: `Gated4626Adapter.t.sol` (a mocked vault and portfolio), `test/solidity/vaults/MasterFeeder.t.sol` (a real master and two classes), and `test/nodejs/legos.test.ts` and `control.test.ts` for the `master-feeder` profile
