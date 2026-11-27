@@ -5289,12 +5289,12 @@ The owner asked for the docs to be checked for accuracy. Every page, `README.md`
 
 **Single statements.** The post-deploy check is `npm run check`; pages named the test wrapper `assertHandedOver` as the check, and one said nothing runs it on a live deployment. The deployment page listed the order settlement under what the check does not read, and the check reads its code and its signing domain. The 7540's second contract's sizes are now 18,573, 22,451 and 41,409 bytes. `SECURITY.md`'s table of inline Slither comments named two functions that do not exist or carry no comment, missed three comments, and listed `reentrancy-events` for two functions that have no such comment. The statements that `InterfaceFreeze.t.sol` dates each re-pin now say that the three re-pins of 2026-11-19 carry no dated note.
 
-**Not changed, for the owner to decide.**
+**Two more, outside the pages, changed on the owner's word the same day ("Yes, fix both").**
 
-| # | What | Why it is left |
+| # | What | What changed |
 |---|---|---|
-| D1 | `IFund.isClassIntact`'s NatSpec says a token naming a hook with no code makes it revert; the code returns false, and the pages say false | The interfaces are frozen (rule 4); a NatSpec edit moves no id |
-| D2 | The comment on the `cash` profile in `ignition/profiles.ts` names the parameter `cashSupplyCap`; the module reads `supplyCap`, and `cashSupplyCap` is only the test fixture's key | Not a page; one comment in a module file |
+| D1 | `IFund.isClassIntact`'s NatSpec says a token naming a hook with no code makes it revert; the code returns false, and the pages say false | The sentence now says it answers false and does not revert. The interfaces are frozen (rule 4): the owner reopened this one for the sentence, and no id moves |
+| D2 | The comment on the `cash` profile in `ignition/profiles.ts` names the parameter `cashSupplyCap`; the module reads `supplyCap`, and `cashSupplyCap` is only the test fixture's key | The comment names `supplyCap` |
 
 **Not checked.** Gas figures, what each named test asserts beyond its existence and title, the dated Aderyn and mutation records, statements about outside standards and tokens, and `CLAUDE.md` beyond the names and paths it cites.
 
@@ -5324,4 +5324,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
 16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
-18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected. Open: D1, one NatSpec sentence in `IFund`, and D2, one comment in `ignition/profiles.ts`.
+18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
