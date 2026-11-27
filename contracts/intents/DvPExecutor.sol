@@ -99,6 +99,8 @@ contract DvPExecutor is AccessControl, Pausable, ReentrancyGuard, IDvPExecutor {
     address _seller = _securitiesIntent.from;
     uint256 _executorBefore = IERC20(_cashToken).balanceOf(address(this));
 
+    // The linter names `_status`, the storage reentrancy guard's own variable: the guard is what is held here.
+    // forge-lint: disable-start(reentrancy-no-eth)
     try IERC3009(_cashToken)
       .receiveWithAuthorization(
         _authorization.from,
@@ -112,6 +114,7 @@ contract DvPExecutor is AccessControl, Pausable, ReentrancyGuard, IDvPExecutor {
     catch (bytes memory _reason) {
       revert DvPExecutor_LegFailed(Leg.CASH, _reason);
     }
+    // forge-lint: disable-end(reentrancy-no-eth)
     // The digest was read before the call and is the one the authorization's nonce was checked against.
     // aderyn-ignore-next-line(unchecked-return)
     _executeLeg(Leg.SECURITIES, _securityToken, _securitiesIntent, _securitiesSig);
@@ -245,6 +248,8 @@ contract DvPExecutor is AccessControl, Pausable, ReentrancyGuard, IDvPExecutor {
     ITransferIntent.TransferIntent calldata _intent,
     bytes calldata _sig
   ) private returns (bytes32 _intentHash) {
+    // The linter names `_status`, the storage reentrancy guard's own variable: the guard is what is held here.
+    // forge-lint: disable-next-line(reentrancy-no-eth)
     try ITransferIntent(_token).executeTransfer(_intent, _sig) returns (bytes32 _executed) {
       _intentHash = _executed;
     } catch (bytes memory _reason) {

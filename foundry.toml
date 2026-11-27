@@ -13,6 +13,9 @@ optimizer_runs = 200
 bytecode_hash = 'none'
 # Hardhat resolves npm packages itself; forge needs forge-std's src/ mapped explicitly.
 remappings = ['forge-std/=node_modules/forge-std/src/']
+# forge would otherwise link a test under `test/` to what it deploys at run time, through a cheatcode Halmos does not
+# have: every Halmos property would fail in `setUp`.
+dynamic_test_linking = false
 
 [fmt]
 line_length = 120
@@ -23,3 +26,32 @@ quote_style = 'single'
 number_underscore = 'thousands'
 multiline_func_header = 'params_first'
 sort_imports = true
+
+# forge lints on every build. Tests and mocks are left out, and so is each rule whose every finding in the shipped
+# contracts was read and is not a defect here: SECURITY.md §4 gives the reason for each. Every other rule stays on, so a
+# build that prints a finding is showing something new. Slither is the gate CI enforces; this is the second reader.
+[lint]
+ignore = ['test/**/*.sol']
+exclude_lints = [
+  'uninitialized-local',
+  'boolean-cst',
+  'block-timestamp',
+  'calls-loop',
+  'require-revert-in-loop',
+  'reentrancy-events',
+  'unsafe-typecast',
+  'unused-return',
+  'arbitrary-send-erc20',
+  'missing-events-access-control',
+  'incorrect-strict-equality',
+  'encode-packed-collision',
+  'unsafe-oz-erc721-mint',
+  'missing-inheritance',
+  'literal-instead-of-constant',
+  'inline-assembly',
+  'unwrapped-modifier-logic',
+  'asm-keccak256',
+  'mixed-case-function',
+  'costly-loop',
+  'low-level-calls',
+]

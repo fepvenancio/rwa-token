@@ -33,7 +33,7 @@ Separate contracts, separate concerns:
 2. No refactors outside the task you were given.
 3. Before any change touching more than one file, write or update `PLAN.md` and stop for review.
 4. `contracts/interfaces/*.sol` are frozen after Phase 1. Changing them requires an explicit instruction. (The owner reopened them on 2026-10-17 for the exempt holders, `recoverRedeemRequest` and `recoverClaimable`, on 2026-10-22 for the holder-count seed, on 2026-10-23 and 24 for the review items S0 to S4, on 2026-10-27 for `IProxyDeployer.REGISTRY()`, on 2026-10-30 for the portfolio lego and a renamed `Quals` bit, on 2026-10-31 for the agreed order in `PLAN.md`, on 2026-11-01 for the last review items there, and again that day for three new errors and NatSpec, moving no id, on 2026-11-02 for the redemption gate and the 7540's second contract, on 2026-11-05 for the shared core and the ERC-721 template, and on 2026-11-13 for ERC-8473 (uRWA Policy): its names, `onInstall` and the reason names it recommends, and that day for `MANAGEMENT_LOGIC()` on the 4626, on 2026-11-19 for the ERC-1155 template's two new files, changing no existing id, that day for `IDistributor`'s `claimBatch`, `ClaimSkip` and `DistributionClaimSkipped` and for the signed exit's and the order settlement's new files, and that day for entities: the entity in `ICredentialRegistry`'s record, credential, `set` and event with `entityKeyOf`, and `IFund`'s registry, `rekey`, `countedWith`, `countedKeyOf` and `HolderKeyUpdated`; `InterfaceFreeze.t.sol` pins every interface id and event topic.)
-5. Every contract ships with a `.t.sol` next to it. Tests are written before implementation and the failing run is shown.
+5. Every contract ships with a `.t.sol` under `test/solidity/`, in the folder named as the contract's own (`contracts/nav/NavDesk.sol`, `test/solidity/nav/NavDesk.t.sol`). No test and no mock sits under `contracts/`. Tests are written before implementation and the failing run is shown. (Until 2026-11-26 a test sat next to its contract; the owner moved them out of the sources that day.)
 6. Run `npx hardhat test` (both runners) before reporting any task as done. Paste the summary line.
 7. `transfer()` never returns `true` without moving balance. Rejections revert with a typed error. A policy rejection is ERC-8473's `ERC8473PolicyRejected(bytes32 reason)`, also when the policy could not be asked (`CHECK_UNAVAILABLE`); the token's own frozen-balance check (an amount within the balance but above the unfrozen balance) is the standard's `ERC7943InsufficientUnfrozenBalance(account, amount, unfrozen)`, and an amount above the balance is the base standard's `ERC20InsufficientBalance`. (Amended 2026-10-24 and 2026-11-13.)
 8. No secrets in `.env`. Use `hardhat-keystore`.
@@ -53,29 +53,30 @@ Separate contracts, separate concerns:
     - Full NatSpec on every item (`@param`/`@return`, `@inheritdoc` on overrides).
     - Unit tests isolate the unit with `vm.mockCall` + `vm.expectCall`. Integration tests cover happy and sad paths. Fuzz with `bound`, never `vm.assume`.
 
-    Where this conflicts with the brief, the brief wins: tests sit next to the contract (rule 5), and ERC-7201 storage structs and the `$` pointer stay in the contract, as in OZ (rule 10).
+    Where this conflicts with the brief, the brief wins: ERC-7201 storage structs and the `$` pointer stay in the contract, as in OZ (rule 10).
 
 ## 3. Repo layout
 
 ```
 contracts/
   interfaces/   IPolicyGatedCore.sol  IPolicyGated.sol  IERC7943Fungible.sol  IERC7943NonFungible.sol  IERC7943MultiToken.sol  IGated721.sol  IGated1155.sol  ITemplated.sol  IERC8473.sol  IERC8473Policy.sol  IComplianceHook.sol  IComplianceRule.sol  IPolicyRegistry.sol  ITransferIntent.sol  IIntentExecutor.sol  IIntentExecutorBatch.sol  IDvPExecutor.sol  IOrderSettlement.sol  IERC3009.sol  Errors.sol  (+ one per rule, the two vaults, IGatedVaultBase, IFund, INavDesk, IFeeModel, ISignedEntry, ISignedExit, IDistributor, ILienVault, IPortfolio, IGuardedAccount, ICallValidator, IERC20CallValidator, IAdapter, IERC4626Adapter, IProxyDeployer, IGovernanceTimelock, IIdentityRegistry, ICredentialRegistry, ICredentialRule, Quals and the ERC-7540 and ERC-7575 interfaces)
-  base/         PolicyGatedCoreUpgradeable.sol  PolicyGatedERC20Upgradeable.sol  PolicyGatedERC20Upgradeable.t.sol
-  governance/   PolicyRegistry.sol  GovernanceTimelock.sol  (+ .t.sol)
-  identity/     CredentialRegistry.sol  CredentialRegistry.t.sol
-  deploy/       ProxyDeployer.sol  TokenProxy.sol  (+ .t.sol)
-  portfolio/    Portfolio.sol  ERC4626Adapter.sol  Gated4626Adapter.sol  GuardedAccount.sol  ERC20CallValidator.sol  ERC4626CallValidator.sol  (+ .t.sol)
-  nav/          NavDesk.sol  FeeModel.sol  (+ .t.sol)
-  distribution/ Distributor.sol  Distributor.t.sol
-  escrow/       LienVault.sol  LienVault.t.sol
-  mixins/       IntentSettledUpgradeable.sol  IntentSettledUpgradeable.t.sol
-  tokens/       GatedToken.sol  IntentToken.sol  Gated721.sol  Gated1155.sol  (+ .t.sol)
-  vaults/       GatedVaultBase.sol  Gated4626Vault.sol  Gated4626Common.sol  Gated4626Management.sol  Gated7540Vault.sol  Gated7540Common.sol  Gated7540Settlement.sol  (+ .t.sol)
-  hooks/        ComplianceHook.sol  ComplianceHook.t.sol  BaseRule.sol
-  hooks/rules/  CredentialRule.sol  MinPositionRule.sol  HolderRestrictionRule.sol  SettlementWindowRule.sol  FundHoldersRule.sol  SupplyCapRule.sol  ExecutedOnlyRule.sol  (+ .t.sol, RuleSetIntegration.t.sol)
-  fund/         Fund.sol  Fund.t.sol
-  intents/      IntentExecutor.sol  DvPExecutor.sol  OrderSettlement.sol  SignedEntry.sol  SignedExit.sol  (+ .t.sol)
-  test/         Helpers.sol  PolicyGatedHarness.sol  MockReentrantRule.sol  MockInstallReentrantPolicy.sol  MockIdentityRegistry.sol  MockIdentityRule.sol  MockAsset.sol  MockERC3009Token.sol  MockReentrantCashToken.sol  MockReentrantGatedToken.sol  MockFakeSecurityToken.sol  MockAdapter.sol  MockPortfolioVault.sol  MockERC4626Target.sol  MockPermitAsset.sol  MockStatefulToken.sol  MockStatefulFund.sol  MockERC1271Wallet.sol  MockSafe.sol  InterfaceFreeze.t.sol  ContractSizes.t.sol  halmos/
+  base/         PolicyGatedCoreUpgradeable.sol  PolicyGatedERC20Upgradeable.sol
+  governance/   PolicyRegistry.sol  GovernanceTimelock.sol
+  identity/     CredentialRegistry.sol
+  deploy/       ProxyDeployer.sol  TokenProxy.sol
+  portfolio/    Portfolio.sol  ERC4626Adapter.sol  Gated4626Adapter.sol  GuardedAccount.sol  ERC20CallValidator.sol  ERC4626CallValidator.sol
+  nav/          NavDesk.sol  FeeModel.sol
+  distribution/ Distributor.sol
+  escrow/       LienVault.sol
+  mixins/       IntentSettledUpgradeable.sol
+  tokens/       GatedToken.sol  IntentToken.sol  Gated721.sol  Gated1155.sol
+  vaults/       GatedVaultBase.sol  Gated4626Vault.sol  Gated4626Common.sol  Gated4626Management.sol  Gated7540Vault.sol  Gated7540Common.sol  Gated7540Settlement.sol
+  hooks/        ComplianceHook.sol  BaseRule.sol
+  hooks/rules/  CredentialRule.sol  MinPositionRule.sol  HolderRestrictionRule.sol  SettlementWindowRule.sol  FundHoldersRule.sol  SupplyCapRule.sol  ExecutedOnlyRule.sol
+  fund/         Fund.sol
+  intents/      IntentExecutor.sol  DvPExecutor.sol  OrderSettlement.sol  SignedEntry.sol  SignedExit.sol
+test/solidity/  <area>/<Contract>.t.sol, one folder for each folder of contracts/   InterfaceFreeze.t.sol  ContractSizes.t.sol  Bench.t.sol  halmos/
+test/mocks/     Helpers.sol  PolicyGatedHarness.sol  MockReentrantRule.sol  MockInstallReentrantPolicy.sol  MockIdentityRegistry.sol  MockIdentityRule.sol  MockAsset.sol  MockERC3009Token.sol  MockReentrantCashToken.sol  MockReentrantGatedToken.sol  MockFakeSecurityToken.sol  MockAdapter.sol  MockPortfolioVault.sol  MockERC4626Target.sol  MockPermitAsset.sol  MockStatefulToken.sol  MockStatefulFund.sol  MockERC1271Wallet.sol  MockSafe.sol
 test/nodejs/    *.test.ts   (viem + node:test: EIP-712 signing, settlement flows, vault flows)
 ignition/modules/  ignition/profiles.ts
 scripts/        check.ts  keeper.ts  reconcile.ts  lib/  keepers/   (the post-deploy check against a live network, five keepers that hold no role, a read-only reconciler; plus bench.ts and verify-reproducible.ts)
@@ -287,7 +288,7 @@ Semantics to spec in NatSpec and enforce in tests:
 1. `contracts/hooks/rules/<Name>Rule.sol` inheriting `BaseRule` (`ruleId`, `wantsAfter` default false, `onlyHook(ctx)` on `after_`, an `onInstall` that does nothing). A rule that keeps state derived from a token's movements overrides `onInstall` to confirm that state is current, or to revert (ERC-8473, policy requirement 16).
 2. Implement `check`, and `checkSend` / `checkReceive` if the rule has an account-level opinion (no amount and no quantitative rule; the `BaseRule` default accepts; they must agree with `check` for the kinds the rule does not exempt, see §5). Read your own storage, registries injected at construction, and view functions of `ctx.token`. `check` must not revert for any `amount`, including one above `fromBalance` in `data`: the write does not offer the hook such an amount, but `canTransfer` does, so compare before you subtract. Per-token configuration is authorised live by the token's own roles (`IAccessControl(token).hasRole`): `DEFAULT_ADMIN_ROLE` for policy parameters, `AGENT_ROLE` for per-holder operational data.
 3. Add reason codes to `Errors.sol` if new.
-4. `<Name>Rule.t.sol`: accept, each reject, fuzz, view-ness.
+4. `test/solidity/hooks/rules/<Name>Rule.t.sol`: accept, each reject, fuzz, view-ness.
 5. Integration test registering the rule in `ComplianceHook`, asserting `canTransferWithReason`/`canExecute` agree with the state-changing call.
 6. Update `PLAN.md` with purpose and position in the order.
 

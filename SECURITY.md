@@ -25,7 +25,7 @@ item links to where it is maintained; this file only indexes and summarises.
 
 ## 2. Scope
 
-In scope, all under `contracts/` (`.t.sol` files and `contracts/test/` are test code):
+In scope, everything under `contracts/`, which holds no test and no mock: the tests are in `test/solidity/` and the mocks in `test/mocks/`:
 
 | Area | Contracts |
 |---|---|
@@ -42,7 +42,7 @@ In scope, all under `contracts/` (`.t.sol` files and `contracts/test/` are test 
 | Pricing | `nav/NavDesk` (immutable, not attested: it acts by the `SETTLER_ROLE` it holds), `nav/FeeModel` (immutable, attested as `FEE_MODEL`) |
 | Distribution | `distribution/Distributor` (immutable, one per token, not attested: it holds its own funding and asks the token for roles) |
 | Escrow | `escrow/LienVault` (immutable, no role table and no role on any token, not attested: it holds pledged tokens under liens, and asks a token for its `AGENT_ROLE` at call time for `recover` alone) |
-| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `contracts/test/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-13 for ERC-8473; an interface added since then for a new contract is pinned there too; they are frozen again) |
+| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `test/solidity/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-13 for ERC-8473; an interface added since then for a new contract is pinned there too; they are frozen again) |
 
 Also in scope: `ignition/modules/{Core,CoreHandover,CoreParts,PartsHandover,Fund,Legos,Product,FundOpen,roles}.ts`,
 `ignition/parts.ts` and `ignition/profiles.ts`, which carry the deployment order, the parts a core deploys and their hand-over,
@@ -70,7 +70,7 @@ Build: solc 0.8.30, `evmVersion: paris`, optimizer 200 runs, no metadata hash, t
      symbol;
    - allows each symbol once.
 
-   A reverted deploy leaves no proxy and does not use up the symbol. Tests: `contracts/deploy/ProxyDeployer.t.sol`,
+   A reverted deploy leaves no proxy and does not use up the symbol. Tests: `test/solidity/deploy/ProxyDeployer.t.sol`,
    `test/nodejs/deployment.test.ts`.
 2. **`TokenProxy` is created with empty init data.** OZ 5.3.0's `ERC1967Proxy` accepts that (later releases refuse it
    unless a subclass allows it), and a proxy left open could be initialised by anyone first. Here, `ProxyDeployer`
@@ -602,6 +602,32 @@ solhint (Wonderland config, `--max-warnings 0`):
 - `no-unused-vars` is disabled on imports used only by `@inheritdoc`;
 - `private-vars-leading-underscore` is disabled in `Errors.sol` and `Quals.sol`, whose public constants are read as
   `Reasons.X` and `Quals.X`.
+
+### The linter forge runs on a build
+
+forge lints on every `forge build`. It is not a gate: Slither is. `foundry.toml` leaves the tests and mocks out (`test/`), and leaves out each rule below, because every finding it gave in the shipped contracts was read and none is a defect here. Every other rule stays on, so a build that prints a finding is showing something new.
+
+| Rule | Why its findings here are not defects |
+|---|---|
+| `uninitialized-local` | Loop counters and accumulators that start at zero on purpose |
+| `boolean-cst` | A function returning `true` or `false` inside a tuple |
+| `block-timestamp` | Deadlines, `validAfter`, expiries, lockups and credential validity are time-based by specification |
+| `calls-loop`, `require-revert-in-loop`, `costly-loop` | Bounded loops (16 rules, 32 classes, the adapter list), and batches that are all or nothing by design |
+| `reentrancy-events` | Events after calls made under the token's or the contract's reentrancy guard, or after a view call |
+| `unsafe-typecast` | Each is bounded where it is made: a timestamp into 64 bits, an attester id below 64, a checked amount, a selector |
+| `unused-return` | Partial reads of a tuple, and the adapter's `deposit` and `withdraw`, whose effect the portfolio measures itself |
+| `arbitrary-send-erc20` | The six pulls from a named account that approved the contract: a funder, a cash account, an investor by signature, a portfolio |
+| `missing-events-access-control` | Wrong five times out of five: each write is followed by its event |
+| `incorrect-strict-equality` | `Portfolio.removeAdapter` asks whether a reported adapter is empty |
+| `encode-packed-collision` | The CREATE2 hash of a creation code and its encoded arguments |
+| `unsafe-oz-erc721-mint` | `Gated721.mint` is a plain mint on purpose: issuance makes no receiver callback |
+| `missing-inheritance` | `Gated7540Vault` and ERC-7575, a recorded decision; the other three share one function name with `IGovernanceTimelock` by chance |
+| `low-level-calls`, `inline-assembly` | The bounded static calls and the ERC-7201 storage accessors, as for Slither's `assembly` |
+| `literal-instead-of-constant`, `unwrapped-modifier-logic`, `asm-keccak256`, `mixed-case-function` | Style and gas notes; the last is OpenZeppelin's `__X_init` naming |
+
+One rule is kept on and answered in the source instead: `reentrancy-no-eth` flags `_status`, the storage reentrancy guard's own variable, in the four functions that hold the guard across a call (`Portfolio.allocate` and `deallocate`, `DvPExecutor`'s two entry points), and each carries a `forge-lint` comment with that reason.
+
+The compiler itself gives the shipped contracts no warning. Its warnings are in tests: functions that could be `view`, and shadowed names.
 
 ## 5. Mutation-testing results
 

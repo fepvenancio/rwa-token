@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 import assert from "node:assert/strict";
 
+import { network } from "hardhat";
 import type { NetworkConnection } from "hardhat/types/network";
 import {
   BaseError,
@@ -38,6 +39,12 @@ import {
   type Profile,
   type Template,
 } from "../../ignition/profiles.js";
+
+// Every Node test file imports this module, so this line runs once in a process, before any `describe` body. The first
+// network a process creates loads the whole build output, about 2.4 GB here. A file whose `describe` blocks each create
+// their first network at the same moment loaded it once for each of them: the heaviest files reached 5 to 7 GB, more
+// than a hosted runner has. With one network created first, the rest reuse what it loaded.
+await network.create();
 
 /**
  * Runs the production deployment: the Ignition modules, which are where deployment order lives (Phase 6 Q2), with this
