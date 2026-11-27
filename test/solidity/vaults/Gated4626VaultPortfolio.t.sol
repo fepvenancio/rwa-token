@@ -27,6 +27,52 @@ import {Gated4626Vault} from 'contracts/vaults/Gated4626Vault.sol';
 import {MockAsset} from 'test/mocks/MockAsset.sol';
 import {MockERC4626Target} from 'test/mocks/MockERC4626Target.sol';
 
+/// @notice An asset that calls its sender before a pull, as an ERC-777 does. No asset here should; the test shows the
+///         vault does not depend on that
+contract HookedAsset is MockAsset {
+  /// @notice The sender that is called before tokens are pulled from it
+  address public hooked;
+
+  constructor() MockAsset(6) {}
+
+  function setHooked(
+    address _sender
+  ) external {
+    hooked = _sender;
+  }
+
+  function transferFrom(
+    address _from,
+    address _to,
+    uint256 _value
+  ) public override returns (bool _ok) {
+    if (_from == hooked) HookedDepositor(_from).beforePull();
+    _ok = super.transferFrom(_from, _to, _value);
+  }
+}
+
+/// @notice Deposits, and counts the vault's value from inside the asset's call
+contract HookedDepositor {
+  Gated4626Vault internal immutable _VAULT;
+
+  constructor(
+    Gated4626Vault _vault
+  ) {
+    _VAULT = _vault;
+    IERC20(_vault.asset()).approve(address(_vault), type(uint256).max);
+  }
+
+  function deposit(
+    uint256 _assets
+  ) external returns (uint256 _shares) {
+    _shares = _VAULT.deposit(_assets, address(this));
+  }
+
+  function beforePull() external {
+    _VAULT.accrue();
+  }
+}
+
 /// @notice A real vault, portfolio, adapter and outside vault. This test contract is the vault's admin and the attester
 abstract contract Gated4626VaultPortfolioTest is Test {
   uint256 internal constant _NOW = 1_792_198_800;
@@ -770,6 +816,35 @@ contract Gated4626VaultPortfolio_Counting is Gated4626VaultPortfolioTest {
     vm.warp(block.timestamp + _YEAR);
     _vault.setMaxRate(1);
     assertEq(_vault.lastCounted(), _IN + _IN * _RATE / 10_000);
+  }
+}
+
+/// @notice An asset that calls back during a deposit's pull finds the vault's books as they were before the deposit
+contract Gated4626VaultPortfolio_HookedAsset is Gated4626VaultPortfolioTest {
+  HookedDepositor internal _depositor;
+
+  function setUp() public override {
+    super.setUp();
+    _plug();
+    _deposit(_alice, _IN);
+    // The same asset, with the call before a pull: same storage, so balances and allowances stay.
+    vm.etch(address(_asset), address(new HookedAsset()).code);
+    _depositor = new HookedDepositor(_vault);
+    _creds.set(address(_depositor), uint64(block.timestamp + 3650 days), Quals.KYC, 0);
+    _asset.mint(address(_depositor), _IN);
+    HookedAsset(address(_asset)).setHooked(address(_depositor));
+  }
+
+  /// @dev A count made from inside the pull must not find a value credited that has not arrived: it would write the
+  ///      deposit back off, and the vault would then carry the depositor's money uncounted
+  function test_ACountFromInsideThePullLeavesTheDepositCounted() external {
+    uint256 _before = _vault.lastCounted();
+    uint256 _shares = _depositor.deposit(_IN / 4);
+    assertEq(_vault.lastCounted(), _before + _IN / 4, 'the deposit is not in the counted value');
+    assertEq(_vault.totalAssets(), _before + _IN / 4);
+    assertEq(_portfolio.pricedValue(), _before + _IN / 4);
+    // Shares were bought at the price before the deposit, and are worth what was paid.
+    assertApproxEqAbs(_vault.convertToAssets(_shares), _IN / 4, 1);
   }
 }
 
