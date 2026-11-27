@@ -38,10 +38,7 @@ jobs:
       - run: npx hardhat build
       - run: npm run typecheck
       # Default and production profiles share one compiler config, so ContractSizes.t.sol checks deployed sizes.
-      # The two runners as two processes. In one (`npm test`) the Node tests start while the Solidity run's memory is
-      # still held, and the hosted runner cancelled the job there, about fifty seconds in, with nothing printed.
-      - run: npx hardhat test solidity
-      - run: npx hardhat test nodejs
+      - run: npm test
       # Isolation mode shifts nonces: guards against fixtures that predict addresses from the deployer's nonce.
       - run: npx hardhat test solidity --test-profile isolated
 
