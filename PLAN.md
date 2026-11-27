@@ -5315,6 +5315,38 @@ The owner had `solidity-auditor` run in its deep mode on the `paris` line, 44 co
 - **Withdrawals were read for the same order** and need no change: `last` falls, the portfolio raises, the vault pulls, shares burn, and only then is the receiver paid, so a call from the receiver finds the books already settled.
 - **Gates.** `npx hardhat test`: 2414 passing (2177 solidity, 237 nodejs). Typecheck, Solhint and `forge fmt` clean, Slither 0 results. Halmos and the reproducible build left to CI.
 
+### Mythril, run once on the `paris` build (2026-11-26): the findings read, and what to do, as answered
+
+The owner had Mythril installed and run, and asked what in its output needs addressing. Mythril 0.24.8, the last release (March 2024), analysed the runtime bytecode of the 37 deployable contracts of the `paris` line, two transactions deep, four minutes a contract. `Gated4626Vault` was analysed again after its deposit fix.
+
+**What it raised.** 161 findings on 28 contracts, none on 9. Each was mapped from its program counter to a source line through the compiler's source map, which is what a bytecode tool's output needs before it can be judged.
+
+| Kind (SWC) | Count | Where they point | Verdict |
+|---|---|---|---|
+| Integer arithmetic (101), rated high | 55 | 41 in code the compiler generates to decode calldata, return data and strings; 3 in OpenZeppelin's `Math.mulDiv` and `ReentrancyGuard`; 11 on lines of ours, each of them an external call or an `abi.decode` whose answer is being decoded | Not a defect. No arithmetic of ours is flagged: Solidity 0.8 checks it, and Mythril reads the decoder's own offset arithmetic and `mulDiv`'s 512-bit steps as able to wrap |
+| Requirement violation (123) | 84 | The function dispatcher, shown as the contract's first line, and custom-error reverts such as `NavDesk_PeriodNotOver` | Not a defect. It says a call can revert, which is how a refusal works |
+| Block time (116) | 15 | Deadlines, `validAfter`, lockups, `permit`, the desk's period | By specification |
+| Call to an address the caller names (107), several calls in one transaction (113) | 7 | `LienVault.pledge`, which pulls the token it is given, and `SignedExit.claimFor`, which claims on the vault it is given | By design. `pledge` holds a reentrancy guard and checks what it received. `SignedExit` holds no money and no role, and a vault it is pointed at can make it do only what it does for any caller: deliver a controller's own claim to that controller |
+
+**So nothing in the contracts changes.** That is a result about this tool on this code as much as about the code: it reads bytecode with no knowledge of the invariants, so it cannot see that a balance never exceeds the supply.
+
+**Proposed.**
+
+1. **Record the run where an auditor looks.** A short entry in `SECURITY.md` §4, beside Slither's: the version, what was analysed, the table above in two sentences, and that the raw output is not kept in the repository. And the brief's sentence in §8, "No Mythril", becomes what is true now: it runs on the `paris` build, was run once, and is not a gate.
+2. **Not a gate.** Mythril has had no release since March 2024, needs an old `setuptools` to start, and has no way to accept a finding: 161 false alarms would have to be re-read on every run. Slither stays the gate, with Halmos for the properties and forge's linter as the second reader.
+3. **This line only.** The other line's bytecode has opcodes this Mythril does not know.
+4. **Run it again by hand before an outside audit**, with the mapping script, and read only what is new.
+
+**Questions for the owner.**
+
+| | Question | Proposed |
+|---|---|---|
+| Y1 | Record the run in `SECURITY.md` and correct the brief's sentence? | Yes |
+| Y2 | Make Mythril a CI gate on `paris`? | No |
+| Y3 | Keep the mapping script in the repository, under `scripts/`? | No for now: it is 60 lines and lives with the outputs in the internal reports folder. Yes if Y2 becomes yes |
+
+**Answered and done (2026-11-26).** The owner took Y1 to Y3 as proposed. `SECURITY.md` §4 has the entry with the table, its §7 and the brief's Phase 7 say Mythril runs on this build, was run once and is not a gate, and nothing else changed: no contract, no script, no CI step. The record is on this line only, as the run was.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5344,3 +5376,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
 16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
+18. Mythril, run once on this line (2026-11-26): 161 findings read, none a defect; recorded in `SECURITY.md` §4, not a gate. Open: nothing.

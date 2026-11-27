@@ -643,6 +643,21 @@ One rule is kept on and answered in the source instead: `reentrancy-no-eth` flag
 
 The compiler itself gives the shipped contracts no warning. Its warnings are in tests: functions that could be `view`, and shadowed names.
 
+### Mythril, run once by hand
+
+Mythril 0.24.8, the last release (March 2024), analysed the runtime bytecode of the 37 deployable contracts of this line on 2026-11-26, two transactions deep, four minutes a contract. It is not a gate and not in CI: it has no way to accept a finding, so every run would be read again from the start.
+
+It raised 161 findings on 28 contracts. Each was mapped from its program counter to a source line through the compiler's source map and read. None is a defect:
+
+| Kind (SWC) | Count | Where they point | Why not a defect |
+|---|---|---|---|
+| Integer arithmetic (101), rated high | 55 | 41 in code the compiler generates to decode calldata, return data and strings; 3 in OpenZeppelin's `Math.mulDiv` and `ReentrancyGuard`; 11 on lines of ours, each an external call or an `abi.decode` whose answer is being decoded | No arithmetic of ours is flagged. Solidity 0.8 checks it; the tool reads the decoder's offset arithmetic and `mulDiv`'s 512-bit steps as able to wrap |
+| Requirement violation (123) | 84 | The function dispatcher and custom-error reverts | It says a call can revert, which is how a refusal works |
+| Block time (116) | 15 | Deadlines, `validAfter`, lockups, `permit`, the desk's period | By specification |
+| Call to an address the caller names (107), several calls in one transaction (113) | 7 | `LienVault.pledge`, which pulls the token it is given, and `SignedExit.claimFor`, which claims on the vault it is given | `pledge` holds a reentrancy guard and checks what it received. `SignedExit` holds no money and no role: a vault it is pointed at can only make it deliver a controller's own claim to that controller |
+
+The tool reads bytecode with no knowledge of the invariants, so it cannot see, for one, that a balance never exceeds the supply. The raw output is not kept in the repository. Before an outside audit it is run again and only what is new is read.
+
 ## 5. Mutation-testing results
 
 Each row is a bug deliberately planted, the tests that caught it, then the file restored from git. Rows before 2026-10-30 name `Components` and `Activate`, now `Core`, `CoreHandover` and `Product`. Counts are the failing tests in the run that recorded the row. The shared hook's own authority (who may call `setRules`, the per-token keying, `afterTransfer` from the token only) is pinned by unit and integration tests, not by a planted-bug row.
@@ -761,8 +776,8 @@ npm run verify:reproducible
 
 Tool versions: Node 24.21.0, Python 3.12.15, Hardhat 3.20.0, Foundry v1.8.1, slither 0.11.5, halmos 0.3.3,
 `@openzeppelin/upgrades-core` 1.46.0. CI (`.github/workflows/ci.yml`) runs all of them on every pull request and every push to `main` or `paris`, except `verify:reproducible`, which runs on
-pull requests into `main` or `paris` and, through `release.yml`, on every `v*` tag. Mythril is not used: it was dropped when the code needed Cancun
-(TSTORE/TLOAD/MCOPY), which it does not support, and it has not been added back for the Paris build.
+pull requests into `main` or `paris` and, through `release.yml`, on every `v*` tag. Mythril is not in CI: it was dropped when the code needed Cancun
+(TSTORE/TLOAD/MCOPY), which it does not support. It runs on the Paris build and was run on it once, by hand (§4).
 
 ## 8. Open questions for counsel
 
