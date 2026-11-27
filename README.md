@@ -67,9 +67,10 @@ Distributor (one per token, immutable)           pays holders from an approved, 
 | `contracts/distribution/` | `Distributor`: dividends and coupons |
 | `contracts/intents/` | `IntentExecutor`, `DvPExecutor`, `OrderSettlement`, `SignedEntry`, `SignedExit` |
 | `contracts/vaults/` | `GatedVaultBase`, which both vaults inherit, `Gated4626Vault`, `Gated7540Vault`, and each vault's second contract, which its implementation creates: `Gated7540Settlement`, to which the 7540 hands its settlement and recovery functions, and `Gated4626Management`, to which the 4626 hands plugging a portfolio, the rate limit, the fee model and paying fees; with `Gated7540Common` and `Gated4626Common`, which each pair shares |
-| `contracts/test/` | Test helpers and mocks, interface-freeze and contract-size guards, Halmos properties |
+| `test/solidity/` | The Solidity tests, one folder for each folder of `contracts/`, with the interface-freeze and contract-size guards and the Halmos properties |
+| `test/mocks/` | Test helpers and mocks |
 
-Every contract except the abstract `BaseRule`, `PolicyGatedCoreUpgradeable`, `Gated7540Common` and `Gated4626Common` has its `.t.sol` next to it; those four are tested through the contracts that inherit them. [`PLAN.md`](PLAN.md) tracks phases and decisions;
+Every contract except the abstract `BaseRule`, `PolicyGatedCoreUpgradeable`, `Gated7540Common` and `Gated4626Common` has its `.t.sol` under `test/solidity/`, in the folder of the same name; those four are tested through the contracts that inherit them. [`PLAN.md`](PLAN.md) tracks phases and decisions;
 [`CLAUDE.md`](CLAUDE.md) is the build brief.
 
 ## Security model

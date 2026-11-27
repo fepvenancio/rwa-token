@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 // The benchmark of `PLAN.md` ("How "better than today" is decided"). Run with `npm run bench`.
 //
-// Runs `contracts/test/Bench.t.sol`, collects the `BENCH|<flow>|<calls>|<writes>|<gas>` line each flow prints, and
+// Runs `test/solidity/Bench.t.sol`, collects the `BENCH|<flow>|<calls>|<writes>|<gas>` line each flow prints, and
 // prints them as a Markdown table in the order below. Not a gate on the numbers: it fails only if the run fails or a
 // flow is missing. The numbers differ between the two build lines and under the isolated test profile.
 import { spawnSync } from "node:child_process";
@@ -32,7 +32,7 @@ const FLOWS = [
   "lien: seize",
 ];
 
-const run = spawnSync("npx", ["hardhat", "test", "solidity", "contracts/test/Bench.t.sol"], {
+const run = spawnSync("npx", ["hardhat", "test", "solidity", "test/solidity/Bench.t.sol"], {
   encoding: "utf8",
   maxBuffer: 64 * 1024 * 1024,
 });

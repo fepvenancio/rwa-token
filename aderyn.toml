@@ -4,7 +4,7 @@
 version = 1
 root = "."
 src = "contracts"
-exclude = ["contracts/test/", ".t.sol"]
+exclude = ["test/"]
 
 [detectors]
 # Project-wide exclusions, each false for this codebase as a whole. Every other accepted finding is suppressed inline

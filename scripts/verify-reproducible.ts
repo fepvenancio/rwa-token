@@ -102,7 +102,7 @@ function forgeBuild(): Manifest {
   const out = "forge-repro";
   rmSync(out, { recursive: true, force: true });
   rmSync(`${out}-cache`, { recursive: true, force: true });
-  sh(`forge build --force --out ${out} --cache-path ${out}-cache --skip './contracts/**/*.t.sol'`);
+  sh(`forge build --force --out ${out} --cache-path ${out}-cache --skip './test/**'`);
   const manifest: Manifest = {};
   for (const name of Object.keys(CONTRACTS)) {
     const a = JSON.parse(readFileSync(join(out, `${name}.sol`, `${name}.json`), "utf8"));
@@ -165,8 +165,7 @@ const manifest = Object.fromEntries(
 );
 writeFileSync("release-build/manifest.json", `${JSON.stringify(manifest, null, 2)}\n`);
 // Production builds compile each file in its own job, so a build-info's single user source is its root file.
-const inScope = (source: string) =>
-  source.startsWith("contracts/") && !source.startsWith("contracts/test/") && !source.endsWith(".t.sol");
+const inScope = (source: string) => source.startsWith("contracts/");
 mkdirSync("release-build/build-info");
 let published = 0;
 for (const file of readdirSync("artifacts/build-info").filter((f) => !f.endsWith(".output.json"))) {
