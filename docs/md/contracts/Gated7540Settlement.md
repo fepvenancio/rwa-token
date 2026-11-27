@@ -42,11 +42,11 @@ The vault's `SETTLEMENT_LOGIC()` gives the address. It is an immutable of the im
 |---|---|---|
 | Which contract the vault hands to | The immutable is part of the implementation's code, so the codehash the council attests covers the address. No function sets it. | [`PolicyRegistry`](PolicyRegistry.md), asked at `ProxyDeployer.deploy` and at every upgrade. Each implementation creates its own (`test_WhenTwoImplementationsAreDeployed_EachCreatesItsOwn`). |
 | Which functions go there | The vault's own named functions, in that same attested code. | The same attestation, and `test_WhenASelectorIsUnknown_ItReverts`. |
-| The code at that address | Not the attested hash: a codehash covers an address, not the code that lives there. Once deployed the code stays: this contract is not a proxy, its `upgradeToAndCall` refuses to run, and it has no `selfdestruct`. | `npm run verify:reproducible` fails unless the vault's creation code embeds this contract's creation code. `assertHandedOver` reads the address from the product and compares the code there with the artifact, with its own address in the `__self` slot. |
+| The code at that address | Not the attested hash: a codehash covers an address, not the code that lives there. Once deployed the code stays: this contract is not a proxy, its `upgradeToAndCall` refuses to run, and it has no `selfdestruct`. | `npm run verify:reproducible` fails unless the vault's creation code embeds this contract's creation code. The post-deploy check (`npm run check`) reads the address from the product and compares the code there with the artifact, with its own address in the `__self` slot. |
 | Where each figure is stored | One definition, in [`Gated7540Common`](Gated7540Common.md), which both contracts inherit. | The compiler: neither contract declares the layout itself. |
 | Who may call | The vault's role table. There is no role, list or setter of this contract's own that a vault reads. | `test_WhenCalledWithoutTheRole_TheErrorNamesTheCaller`, and the role tests in `Gated7540Vault.t.sol`. |
 
-The comparison of the code needs someone to run it. `assertHandedOver` lives in the test fixtures, and on a live chain an operator has to run it against each real product ([the post-deploy check](../deployment.md#check)).
+The comparison of the code needs someone to run it. The Node tests run the post-deploy check on every stack they deploy, through `assertHandedOver` in the test fixtures, and on a live chain an operator has to run it against each real product with `npm run check` ([the post-deploy check](../deployment.md#check)).
 
 <a id="direct"></a>
 ## What it cannot do when reached directly
@@ -96,8 +96,8 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 ## What it costs
 
 - **Two contracts to read as one.** This is `delegatecall` inside a UUPS implementation, a pattern OpenZeppelin does not ship, though the call itself is theirs. `npm run validate:upgrades` passes because the hand-off, the immutable, the constructor and the missing initializer carry `@custom:oz-upgrades-unsafe-allow` annotations: the tool is told to allow them, and does not prove them safe.
-- **An unreachable copy of the base.** Its runtime code is 19,118 bytes, against the vault's 23,126. Most of it is the base it inherits, and no vault can call that code's external functions.
-- **A larger deployment.** The vault's creation code carries this contract's, for 42,641 bytes against the 49,152 that EIP-3860 allows (`test_WhenDeployed_TheVaultsWithASecondContractFitTheEip3860Limit`).
+- **An unreachable copy of the base.** Its runtime code is 19,234 bytes, against the vault's 23,264. Most of it is the base it inherits, and no vault can call that code's external functions.
+- **A larger deployment.** The vault's creation code carries this contract's, for 42,895 bytes against the 49,152 that EIP-3860 allows (`test_WhenDeployed_TheVaultsWithASecondContractFitTheEip3860Limit`).
 - **Some gas on each hand-off.** `PLAN.md` estimates about 3,000 to 3,700 more gas on a handed call, and at most 35 on an investor's call.
 - **No fix without an upgrade.** A bug here is fixed the way a bug in the vault is: through the timelock, to a newly attested implementation.
 - **Not reviewed.** No review has covered this contract, and nothing here has had an external audit.
@@ -117,4 +117,4 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 
 - Contract: `contracts/vaults/Gated7540Settlement.sol`, specified in `IGated7540Vault.sol`
 - Tests: `Gated7540Settlement.t.sol` (the wiring, direct calls, the hand-off, upgrades, part fills, the walk and rounding), `Gated7540Vault.t.sol` (settlement and recovery through the vault), `ContractSizes.t.sol` (the runtime and creation-code limits)
-- Checks: `scripts/verify-reproducible.ts`, `assertHandedOver` in `test/nodejs/fixtures.ts`
+- Checks: `scripts/verify-reproducible.ts`, the post-deploy check in `scripts/lib/check.ts`, which the tests run through `assertHandedOver` in `test/nodejs/fixtures.ts`

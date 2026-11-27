@@ -344,8 +344,9 @@
       <tbody>
         <tr><td><code>IntentToken</code> in the <code>full</code> profile</td><td><code>CredentialRule</code>, <code>MinPositionRule</code>, <code>HolderRestrictionRule</code>, <code>SettlementWindowRule</code>, <code>FundHoldersRule</code></td><td><code>RULE_ORDER</code> in <code>ignition/modules/roles.ts</code></td></tr>
         <tr><td><code>Gated4626Vault</code>, <code>Gated7540Vault</code> in the <code>full</code> profile</td><td><code>CredentialRule</code>, <code>MinPositionRule</code>, <code>HolderRestrictionRule</code>, <code>FundHoldersRule</code></td><td><code>RULE_ORDER</code></td></tr>
-        <tr><td>The products of every other profile</td><td><code>CredentialRule</code>, <code>HolderRestrictionRule</code></td><td><code>PLAIN_RULES</code> in <code>ignition/profiles.ts</code></td></tr>
-        <tr><td>A product that asks for them</td><td><code>SupplyCapRule</code> and <code>ExecutedOnlyRule</code> can be added to a product's list. No shipped profile lists them; the tests in <code>test/nodejs/legos.test.ts</code> do.</td><td>The product's <code>rules</code></td></tr>
+        <tr><td>The <code>cash</code> profile</td><td><code>CredentialRule</code>, <code>SupplyCapRule</code></td><td>Its <code>rules</code> in <code>ignition/profiles.ts</code></td></tr>
+        <tr><td>The products of the other nine profiles</td><td><code>CredentialRule</code>, <code>HolderRestrictionRule</code></td><td><code>PLAIN_RULES</code> in <code>ignition/profiles.ts</code></td></tr>
+        <tr><td>A product that asks for them</td><td><code>SupplyCapRule</code> and <code>ExecutedOnlyRule</code> can be added to a product's list. The <code>cash</code> profile lists <code>SupplyCapRule</code>. No shipped profile lists <code>ExecutedOnlyRule</code>, and the tests in <code>test/nodejs/legos.test.ts</code> list both.</td><td>The product's <code>rules</code></td></tr>
       </tbody>
     </table>
   </div>
@@ -608,7 +609,7 @@ transfer(carol, 120)  <span class="cm">reverts</span> ERC20InsufficientBalance(h
     <ul class="plain wrap-any">
       <li>The path: <code>PolicyGatedERC20Upgradeable.sol</code> (<code>_move</code>, <code>_check</code>, <code>_context</code>, <code>_releaseFrozen</code>), <code>ComplianceHook.sol</code>, the rules in <code>contracts/hooks/rules/</code>, the intent checks in <code>IntentSettledUpgradeable.sol</code></li>
       <li>Reason codes: <code>contracts/interfaces/Errors.sol</code>; the context: <code>IERC8473Policy.sol</code>; the rule lists: <code>ignition/modules/roles.ts</code> and <code>ignition/profiles.ts</code></li>
-      <li>Tests: <code>PolicyGatedERC20Upgradeable.t.sol</code> (pause, frozen amounts, kinds), <code>ComplianceHook.t.sol</code> (order, first rejection, empty list), <code>RuleSetIntegration.t.sol</code> (pre-flight against write through a rule set), one <code>.t.sol</code> next to each rule, <code>IntentToken.t.sol</code> (a rule that re-enters, for example <code>test_WhenARuleReentersTheToken_TheTransferReverts</code>), <code>test/nodejs/parity.test.ts</code> and <code>time.test.ts</code> (pre-flights from TypeScript, time boundaries)</li>
+      <li>Tests: <code>PolicyGatedERC20Upgradeable.t.sol</code> (pause, frozen amounts, kinds), <code>ComplianceHook.t.sol</code> (order, first rejection, empty list), <code>RuleSetIntegration.t.sol</code> (pre-flight against write through a rule set), one <code>.t.sol</code> for each rule in <code>test/solidity/hooks/rules/</code>, <code>IntentToken.t.sol</code> (a rule that re-enters, for example <code>test_WhenARuleReentersTheToken_TheTransferReverts</code>), <code>test/nodejs/parity.test.ts</code> and <code>time.test.ts</code> (pre-flights from TypeScript, time boundaries)</li>
     </ul>
   </div>
 </section>

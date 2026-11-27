@@ -42,11 +42,11 @@ The vault's `MANAGEMENT_LOGIC()` gives the address (`test_WhenQueried_TheVaultNa
 |---|---|---|
 | Which contract the vault hands to | The immutable is part of the implementation's code, so the codehash the council attests covers the address. No function sets it. | [`PolicyRegistry`](PolicyRegistry.md), asked at `ProxyDeployer.deploy` and at every upgrade. Each implementation creates its own (`test_WhenTwoImplementationsAreDeployed_EachCreatesItsOwn`). |
 | Which functions go there | The vault's own named functions, in that same attested code. | The same attestation. |
-| The code at that address | Not the attested hash: a codehash covers an address, not the code that lives there. Once deployed the code stays: this contract is not a proxy, its `upgradeToAndCall` refuses to run, and it has no `selfdestruct`. | `npm run verify:reproducible` fails unless the vault's creation code embeds this contract's creation code. `assertHandedOver` reads the address from the product and compares the code there with the artifact, with its own address in the `__self` slot. |
+| The code at that address | Not the attested hash: a codehash covers an address, not the code that lives there. Once deployed the code stays: this contract is not a proxy, its `upgradeToAndCall` refuses to run, and it has no `selfdestruct`. | `npm run verify:reproducible` fails unless the vault's creation code embeds this contract's creation code. The post-deploy check (`npm run check`) reads the address from the product and compares the code there with the artifact, with its own address in the `__self` slot. |
 | Where each figure is stored | One definition, in [`Gated4626Common`](Gated4626Common.md), which both contracts inherit. | The compiler: neither contract declares the layout itself. |
 | Who may call | The vault's role table. There is no role, list or setter of this contract's own that a vault reads. | `test_WhenCalledWithoutTheRole_TheErrorNamesTheCaller`, and the role tests in `Gated4626VaultPortfolio.t.sol` (`testFuzz_OnlyTheAdminPlugs`, `testFuzz_OnlyTheAdminPlugsAModel`, `test_TheRateLimitIsRaisedByTheAdminAndLoweredByTheGuardian`). |
 
-The comparison of the code needs someone to run it. `assertHandedOver` lives in the test fixtures, and on a live chain an operator has to run it against each real product ([the post-deploy check](../deployment.md#check)).
+The comparison of the code needs someone to run it. The Node tests run the post-deploy check on every stack they deploy, through `assertHandedOver` in the test fixtures, and on a live chain an operator has to run it against each real product with `npm run check` ([the post-deploy check](../deployment.md#check)).
 
 <a id="direct"></a>
 ## What it cannot do when reached directly
@@ -117,4 +117,4 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 
 - Contract: `contracts/vaults/Gated4626Management.sol`, specified in `IGated4626Vault.sol`
 - Tests: `Gated4626Management.t.sol` (the wiring, direct calls, the hand-off and upgrades), `Gated4626VaultPortfolio.t.sol` (plugging, the rate and fees through the vault), `ContractSizes.t.sol` (the runtime and creation-code limits)
-- Checks: `scripts/verify-reproducible.ts`, `assertHandedOver` in `test/nodejs/fixtures.ts`
+- Checks: `scripts/verify-reproducible.ts`, the post-deploy check in `scripts/lib/check.ts`, which the tests run through `assertHandedOver` in `test/nodejs/fixtures.ts`

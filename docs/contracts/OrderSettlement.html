@@ -426,7 +426,7 @@
     <h2>Source and tests</h2>
     <ul class="plain">
       <li>Contract: <code>contracts/intents/OrderSettlement.sol</code>, interface <code>IOrderSettlement.sol</code></li>
-      <li>Tests: <code>OrderSettlement.t.sol</code> (the real contract on real tokens behind the credential registry, the rule and the hook: fills in whole and in parts, each refusal, cancelling, the roles and the pause, a refused maker, a fee-taking token, vault shares, a multi-token series, batches, and the fuzzed limit) and <code>test/nodejs/products.test.ts</code> (added to a running core, handed over, and an order's hash checked against viem's). The EIP-712 type <code>ORDER_TYPES</code> is in <code>test/nodejs/fixtures.ts</code>.</li>
+      <li>Tests: <code>OrderSettlement.t.sol</code> (the real contract on real tokens behind the credential registry, the rule and the hook: fills in whole and in parts, each refusal, cancelling, the roles and the pause, a refused maker, a fee-taking token, vault shares, a multi-token series, batches, and the fuzzed limit) and <code>test/nodejs/products.test.ts</code> (added to a running core, handed over, and an order's hash checked against viem's). The EIP-712 type <code>ORDER_TYPES</code> is in <code>scripts/lib/check.ts</code>, and <code>test/nodejs/fixtures.ts</code> exports it again.</li>
     </ul>
   </div>
 </section>
