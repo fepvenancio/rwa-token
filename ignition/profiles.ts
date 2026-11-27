@@ -261,7 +261,7 @@ export const PROFILES = {
    * The money of a deployment: an intent token with six decimals, a credential rule and a cap on its supply, which bounds
    * what a minter key can create. Both executors, so it settles a trade as the cash leg and moves by signed intent. It does
    * not list `executedOnlyRule`: a plain transfer is how a vault, the signed entry, a distributor and a fund's cash
-   * account take and pay it, and each of those holds it and so needs a credential. The cap is the `cashSupplyCap` parameter.
+   * account take and pay it, and each of those holds it and so needs a credential. The cap is the `supplyCap` parameter of its `Product` module.
    */
   cash: {
     id: "cash",
