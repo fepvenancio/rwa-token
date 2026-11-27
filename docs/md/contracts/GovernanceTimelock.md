@@ -49,7 +49,7 @@ Two timelocks, the same code, one proposer. Governance proposes and executes on 
 | `DEFAULT_ADMIN_ROLE` | Itself | Itself |
 | `RECOVERY_ROLE` | The recovery timelock | Nobody. The role exists, because it is the same code |
 
-The post-deploy check (`assertHandedOver` in `test/nodejs/fixtures.ts`) asserts that the recovery timelock's code is identical to the main timelock's, that the guardian holds nothing on the recovery timelock and on the main timelock can cancel and cannot propose or execute, the recovery timelock's roles and the absence of cancellers on it among the accounts the stack knows, that on each timelock no known account but governance proposes or executes and the zero address holds no proposer, executor or canceller role, that the deployer and the operations account hold no role, and at least 24 hours on both delays. It does not assert governance's own roles on the main timelock.
+The post-deploy check (`handoverFailures` in `scripts/lib/check.ts`) asserts that the recovery timelock's code is identical to the main timelock's, that the guardian holds nothing on the recovery timelock and on the main timelock can cancel and cannot propose or execute, the recovery timelock's roles and the absence of cancellers on it among the accounts the stack knows, that on each timelock no known account but governance proposes or executes and the zero address holds no proposer, executor or canceller role, that the deployer and the operations account hold no role, and at least 24 hours on both delays. It does not assert governance's own roles on the main timelock.
 
 <a id="delay"></a>
 ## The delay and the floor
@@ -150,4 +150,4 @@ The constructor takes the delay, the proposers, the executors, an optional boots
 
 - Contract: `contracts/governance/GovernanceTimelock.sol`, interface `IGovernanceTimelock.sol`
 - Deployment: `ignition/modules/Core.ts` (both timelocks, the delay) and `CoreHandover.ts` (the guardian as canceller, `RECOVERY_ROLE` grants on the core, the hand-over)
-- Tests: `GovernanceTimelock.t.sol` (what `RECOVERY_ROLE` can and cannot do, and the floor at deployment and in `updateDelay`), `test/nodejs/governance.test.ts` (upgrades, cancels and recovery through the real timelocks), and `assertHandedOver` in `test/nodejs/fixtures.ts` (the post-deploy check)
+- Tests: `GovernanceTimelock.t.sol` (what `RECOVERY_ROLE` can and cannot do, and the floor at deployment and in `updateDelay`), `test/nodejs/governance.test.ts` (upgrades, cancels and recovery through the real timelocks), and `handoverFailures` in `scripts/lib/check.ts` (the post-deploy check, which the tests run through `assertHandedOver`)

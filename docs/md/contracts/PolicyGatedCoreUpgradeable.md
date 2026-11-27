@@ -40,7 +40,7 @@ The part of every template that does not depend on what the token counts. It hol
 <a id="setup"></a>
 ## Setup
 
-A template's `initialize` first sets up its token parent, then calls `__PolicyGatedCore_init(admin, guardian, registry, hook, rules)`. That function sets up OpenZeppelin's `AccessControl`, `Pausable`, `Multicall` and `ReentrancyGuard`, then the core's own state:
+A template's `initialize` first sets up its token parent, then calls `__PolicyGatedCore_init(admin, guardian, registry, hook, rules)`. That function sets up OpenZeppelin's `AccessControl`, `Pausable` and `Multicall`, then the core's own state (the reentrancy guard is OpenZeppelin's `ReentrancyGuardTransient`, which needs no setup):
 
 1. A zero `admin`, `guardian` or `registry` reverts with `PolicyGated_ZeroAddress`.
 2. The registry is stored. There is no setter, so it is fixed from here on.

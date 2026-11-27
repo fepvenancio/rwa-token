@@ -54,7 +54,7 @@ Distributor (one per token, immutable)           pays holders from an approved, 
 
 | Path | Contents |
 |---|---|
-| `contracts/interfaces/` | Frozen ABI: `IPolicyGatedCore`, `IPolicyGated`, `IERC7943Fungible`, `IERC7943NonFungible`, `IERC7943MultiToken`, `IGated721`, `IGated1155`, `ITemplated`, `IERC8473`, `IERC8473Policy`, `IComplianceRule`, `IComplianceHook`, `IPolicyRegistry`, `ITransferIntent`, `IIntentExecutor`, `IIntentExecutorBatch`, `IDvPExecutor`, `IERC3009`, `IIdentityRegistry`, `ICredentialRegistry`, `ICredentialRule`, `Quals`, `IMinPositionRule`, `IHolderRestrictionRule`, `ISettlementWindowRule`, `ISupplyCapRule`, `IExecutedOnlyRule`, `IFund`, `IFundHoldersRule`, `IProxyDeployer`, `IGovernanceTimelock`, `IGatedVaultBase`, `IGated4626Vault`, `IGated7540Vault`, `IPortfolio`, `IAdapter`, `IERC4626Adapter`, `IGuardedAccount`, `ICallValidator`, `IERC20CallValidator`, `INavDesk`, `IFeeModel`, `ISignedEntry`, `ISignedExit`, `IDistributor`, `IERC7540Operator` / `IERC7540Deposit` / `IERC7540Redeem` / `IERC7575` (spec-exact ids), `Errors.sol` (reason codes) |
+| `contracts/interfaces/` | Frozen ABI: `IPolicyGatedCore`, `IPolicyGated`, `IERC7943Fungible`, `IERC7943NonFungible`, `IERC7943MultiToken`, `IGated721`, `IGated1155`, `ITemplated`, `IERC8473`, `IERC8473Policy`, `IComplianceRule`, `IComplianceHook`, `IPolicyRegistry`, `ITransferIntent`, `IIntentExecutor`, `IIntentExecutorBatch`, `IDvPExecutor`, `IERC3009`, `IIdentityRegistry`, `ICredentialRegistry`, `ICredentialRule`, `Quals`, `IMinPositionRule`, `IHolderRestrictionRule`, `ISettlementWindowRule`, `ISupplyCapRule`, `IExecutedOnlyRule`, `IFund`, `IFundHoldersRule`, `IProxyDeployer`, `IGovernanceTimelock`, `IGatedVaultBase`, `IGated4626Vault`, `IGated7540Vault`, `IPortfolio`, `IAdapter`, `IERC4626Adapter`, `IGuardedAccount`, `ICallValidator`, `IERC20CallValidator`, `INavDesk`, `IFeeModel`, `ISignedEntry`, `ISignedExit`, `IOrderSettlement`, `IDistributor`, `ILienVault`, `IERC7540Operator` / `IERC7540Deposit` / `IERC7540Redeem` / `IERC7575` (spec-exact ids), `Errors.sol` (reason codes) |
 | `contracts/base/` | `PolicyGatedCoreUpgradeable`, `PolicyGatedERC20Upgradeable` |
 | `contracts/governance/` | `PolicyRegistry`, `GovernanceTimelock` |
 | `contracts/identity/` | `CredentialRegistry` |
@@ -62,9 +62,10 @@ Distributor (one per token, immutable)           pays holders from an approved, 
 | `contracts/mixins/`, `contracts/tokens/` | `IntentSettledUpgradeable`, `GatedToken`, `IntentToken`, `Gated721`, `Gated1155` |
 | `contracts/hooks/` | `ComplianceHook`, `BaseRule`, `rules/` `CredentialRule`, `MinPositionRule`, `HolderRestrictionRule`, `SettlementWindowRule`, `FundHoldersRule` (in the recommended order), `SupplyCapRule`, `ExecutedOnlyRule` |
 | `contracts/fund/` | `Fund` |
-| `contracts/portfolio/` | `Portfolio`, `ERC4626Adapter`, `GuardedAccount`, `ERC20CallValidator`, `ERC4626CallValidator`: where one vault's money may go |
+| `contracts/portfolio/` | `Portfolio`, `ERC4626Adapter`, `Gated4626Adapter`, `GuardedAccount`, `ERC20CallValidator`, `ERC4626CallValidator`: where one vault's money may go |
 | `contracts/nav/` | `NavDesk`, `FeeModel`: a 7540's price and the fee on it |
 | `contracts/distribution/` | `Distributor`: dividends and coupons |
+| `contracts/escrow/` | `LienVault`: tokens pledged to a beneficiary |
 | `contracts/intents/` | `IntentExecutor`, `DvPExecutor`, `OrderSettlement`, `SignedEntry`, `SignedExit` |
 | `contracts/vaults/` | `GatedVaultBase`, which both vaults inherit, `Gated4626Vault`, `Gated7540Vault`, and each vault's second contract, which its implementation creates: `Gated7540Settlement`, to which the 7540 hands its settlement and recovery functions, and `Gated4626Management`, to which the 4626 hands plugging a portfolio, the rate limit, the fee model and paying fees; with `Gated7540Common` and `Gated4626Common`, which each pair shares |
 | `test/solidity/` | The Solidity tests, one folder for each folder of `contracts/`, with the interface-freeze and contract-size guards and the Halmos properties |
@@ -87,7 +88,7 @@ two run the same code.
 |---|---|---|---|
 | `DEFAULT_ADMIN_ROLE` | TimelockController | ≥ 24 hours | grant/revoke every role, `unpause`, `installPolicy`, change the token's rule list on the hook, manage attesters |
 | `GUARDIAN_ROLE` | multisig | none | `pause` the token, revoke `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE` on it, and cancel pending main-timelock operations. **It can only stop things:** no unpause, no upgrades, no grant of a role, no other revocation, no hook changes, and no veto over its own removal (see `RECOVERY_ROLE`) |
-| `RECOVERY_ROLE` | recovery timelock | ≥ 24 hours | on every token, vault and both executors: `unpause` and revoke `GUARDIAN_ROLE`; on the main timelock: revoke `CANCELLER_ROLE`; on the credential registry: revoke `GUARDIAN_ROLE`, clear a guardian block, revive an attester. Nothing else. Governance proposes and executes; nobody can cancel |
+| `RECOVERY_ROLE` | recovery timelock | ≥ 24 hours | on every token, vault, both executors and the `OrderSettlement`: `unpause` and revoke `GUARDIAN_ROLE`; on the main timelock: revoke `CANCELLER_ROLE`; on the credential registry: revoke `GUARDIAN_ROLE`, clear a guardian block, revive an attester. Nothing else. Governance proposes and executes; nobody can cancel |
 | `UPGRADER_ROLE` | timelock | ≥ 24 hours | upgrade, only to an implementation attested as `IMPLEMENTATION` |
 | `MINTER_ROLE` / `BURNER_ROLE` | issuer | none | mint, and burn (an enforcement action: it takes frozen tokens and is not stopped by the pause) |
 | `AGENT_ROLE` | issuer | none | `forcedTransfer` (clawback; bypasses pause, frozen tokens and the sender's address freeze, still policy-checked: an address-frozen receiver refuses it), `setFrozenTokens`; on the 7540 vault, `recoverRedeemRequest` (one controller's escrow → recovery account whose credential the token's policy accepts; out of the vault's own address `forcedTransfer` takes only shares not booked to a pending redemption, and the vault's address cannot be frozen) and `recoverClaimable` (claimable assets and shares → recovery account whose credential the token's policy accepts, even while paused or at a full cap) |
@@ -252,13 +253,13 @@ exact sequence on the local network, playing the council and the KYC attester, a
    for `hardhat ignition deploy`. Its `credentials` parameter is the core's credential registry, so that an investor's
    several addresses count once, or the zero address to count every address on its own. Then the council attests the rule as in step 2, after reading the `Fund` it points at
    (`FUND()`): the rule's codehash covers the fund's address, not the fund's code. Check the fund's runtime code against the
-   manifest's `Fund` entry, filling its `immutableSlots` (the registry address) as for the rules, and that its `owner()` is the
+   manifest's `Fund` entry, filling its `immutableSlots` (the policy registry's address and the credential registry's, or zero) as for the rules, and that its `owner()` is the
    operations account. `Fund` itself is not attested.
 5. **`Legos`, then `Product`** (the operations account), once per product. The first and the fiftieth follow this same path,
    and none waits for a timelock, because a launch only adds a proxy over attested code. A product with a desk, a portfolio,
    fees or a distributor first runs `Legos`, which builds them against `ProxyDeployer.predict(symbol, implementation)`, because each names its
    vault or token: the `NavDesk`, the `Portfolio`, a `GuardedAccount` and `ERC20CallValidator` per custodian, an `ERC4626Adapter` per
-   outside vault, the `FeeModel`, and the `Distributor` of a product that sets `distributor` (parameters `vault`, `product`,
+   outside vault or a `Gated4626Adapter` per target that is a product of the profile, the `FeeModel`, and the `Distributor` of a product that sets `distributor` (parameters `vault`, `product`,
    `asset`, `feeRecipient`, `custodianAccount` for a desk with no portfolio, `custodian_<key>`, `target_<key>`). The council
    then attests them: the portfolio as `PORTFOLIO`, each account and adapter as `ADAPTER`, each validator as `VALIDATOR`, the
    fee model as `FEE_MODEL`. The desk and the distributor are not attested: the desk acts by the role `Product` grants it,
@@ -272,7 +273,7 @@ exact sequence on the local network, playing the council and the KYC attester, a
      call waits for it, so a token that fails its checks grants nothing;
    - configure what the product lists: its credential policy ("`KYC` from attester 0" unless the profile states another; until
      a token has its policy its rule admits no receiver), its settlement window, its minimum position (parameter
-     `minPosition`; 0, the default, switches the rule off), its supply cap (parameter `supplyCap`; none admits no mint), and
+     `minPosition`; 0, the default, switches the rule off), its supply cap (parameter `supplyCap`, required; a cap of zero admits no mint), and
      its legos: the portfolio's adapters, caps and permissions, and the desk's or the vault's plugs. A product that lists the fund rule names its fund, and takes that
      fund's rule as the parameter `fundHoldersRule`, but never touches the fund, so a launch cannot fail on one. Nothing is set
      for the escrow: the 7540 vault is the token itself, which neither the fund rule nor the minimum counts;
@@ -283,8 +284,8 @@ exact sequence on the local network, playing the council and the KYC attester, a
      the same account that approves a desk's prices;
    - hand over: DEFAULT_ADMIN_ROLE to the timelock, and the operations account renounces it.
 6. **`FundOpen`** (the operations account), once per fund, after its first classes are placed (parameters `fundContract`,
-   `fundHoldersRule`, `holderCap`, `timelock` and a `class_<key>` for each class): install the rule, set the cap, register the
-   classes in order and move `Fund` ownership to the timelock. Registration refuses a hook that does not list the rule and a
+   `fundHoldersRule`, `holderCap`, `timelock`, a `class_<key>` for each class, and `lienVault` where the profile has one): install the rule, set the cap, register the
+   classes in order, exempt the lien vault from the count and move `Fund` ownership to the timelock. Registration refuses a hook that does not list the rule and a
    token that has supply. A class has no supply until then, because every movement on it is refused with `NOT_FUND_CLASS`.
 
    Any later class or rule change goes through governance (schedule, wait out the delay, execute), because either can
@@ -370,7 +371,7 @@ pip install --require-hashes -r ci/requirements.txt   # slither + halmos with ev
 ```
 
 ```bash
-npm run test:halmos   # symbolic properties: nonce/signature, frozen-balance, intent executor-binding, minimum-position, credential registry, fund, portfolio caps and DvP paths
+npm run test:halmos   # symbolic properties: nonce/signature, frozen-balance, intent executor-binding, minimum-position, credential registry, fund, portfolio caps, lien vault and DvP paths
 ```
 
 ```bash
@@ -381,7 +382,7 @@ npm run validate:upgrades   # OZ upgrades-core over a Foundry build with storage
 npm run verify:reproducible # identical bytecode across clean Hardhat (production, default) and forge builds; writes release-build/
 ```
 
-CI runs the reproducibility check on pull requests into `main`. On a `v*` tag, `.github/workflows/release.yml` reruns it
+CI runs the reproducibility check on pull requests into `main` or `paris`. On a `v*` tag, `.github/workflows/release.yml` reruns it
 and attaches `release-build-<tag>.tar.gz` (manifest plus in-scope build-info, with its sha256) to the release as the
 council's reference.
 
@@ -395,9 +396,9 @@ The brief is in [`CLAUDE.md`](CLAUDE.md). Where the code intentionally differs, 
 - **More interface files.** Brief §3 names the core ones and says the rest follow: Wonderland standards give every
   contract an interface. Structs and enums live inside their interfaces, so there is no `Types.sol`.
 - **Interfaces reopened.** The owner has reopened `contracts/interfaces/` on instruction several times, and
-  `InterfaceFreeze.t.sol` dates each re-pin. The largest was the review items (2026-10-23 to 24: a shared hook, balances
+  `InterfaceFreeze.t.sol` dates most re-pins. The largest was the review items (2026-10-23 to 24: a shared hook, balances
   in the context's token-built data, ERC-7943 Final, the template id, two new rules); then the shared core and the ERC-721
-  template (2026-11-05); the latest is ERC-8473 (2026-11-13: its names and ids, `onInstall`, and four reason names). They are frozen again at the ids and topics pinned there; [`PLAN.md`](PLAN.md) records each change.
+  template (2026-11-05); then ERC-8473 (2026-11-13: its names and ids, `onInstall`, and four reason names); the latest are of 2026-11-19: entities in `ICredentialRegistry` and `IFund`, and `claimBatch` in `IDistributor`, which the test pins without a dated note. They are frozen again at the ids and topics pinned there; [`PLAN.md`](PLAN.md) records each change.
 - **Error naming.** Errors follow `<Contract>_<Name>`, e.g. `PolicyGated_NotAttested(address,uint8)`; the errors of the standards keep the standards' names (`ERC8473PolicyRejected`, `ERC7943InsufficientUnfrozenBalance`). Event
   parameters are `_camelCase`; topics are unaffected.
 - **ERC-7943 Final.** `IPolicyGated` inherits `IERC7943Fungible` and the token advertises its id (`0x3edbb4c4`). The

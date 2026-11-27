@@ -71,7 +71,7 @@
 <section id="setup">
   <div class="prose wrap-any">
     <h2>Setup</h2>
-    <p>A template's <code>initialize</code> first sets up its token parent, then calls <code>__PolicyGatedCore_init(admin, guardian, registry, hook, rules)</code>. That function sets up OpenZeppelin's <code>AccessControl</code>, <code>Pausable</code>, <code>Multicall</code> and <code>ReentrancyGuard</code>, then the core's own state:</p>
+    <p>A template's <code>initialize</code> first sets up its token parent, then calls <code>__PolicyGatedCore_init(admin, guardian, registry, hook, rules)</code>. That function sets up OpenZeppelin's <code>AccessControl</code>, <code>Pausable</code> and <code>Multicall</code>, then the core's own state (the reentrancy guard is OpenZeppelin's <code>ReentrancyGuardTransient</code>, which needs no setup):</p>
   </div>
   <ol class="steps wrap-any">
     <li><div>A zero <code>admin</code>, <code>guardian</code> or <code>registry</code> reverts with <code>PolicyGated_ZeroAddress</code>.</div></li>

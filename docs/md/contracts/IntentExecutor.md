@@ -73,7 +73,7 @@ The guardian cannot unpause. Unpausing takes `DEFAULT_ADMIN_ROLE` (the main time
 <a id="deployed"></a>
 ## As deployed
 
-The executor is deployed only when a product in the profile names it. Of the profiles in `ignition/profiles.ts`, `full` and `intent` do, each on its intent token. For a core built without it, `CoreParts` adds it and `PartsHandover` grants its roles and hands it to the main timelock, as `CoreHandover` does.
+The executor is deployed only when a product in the profile names it. Of the profiles in `ignition/profiles.ts`, `full`, `intent` and `cash` do, each on its intent token. For a core built without it, `CoreParts` adds it and `PartsHandover` grants its roles and hands it to the main timelock, as `CoreHandover` does.
 
 - **Created by**: `Core`, as `IntentExecutor(deployer, guardian)`
 - **OPERATOR_ROLE**: The account passed as `operator` to `CoreHandover`, the same as on the DvP executor

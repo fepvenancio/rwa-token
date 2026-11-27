@@ -362,7 +362,7 @@ vault.multicall([
     <ul class="plain">
       <li>Contract: <code>contracts/intents/SignedEntry.sol</code>, interfaces <code>ISignedEntry.sol</code> and <code>IERC3009.sol</code></li>
       <li>Tests: <code>SignedEntry.t.sol</code> (both cash forms on real vaults, the window ends, replay, cancelling, the minimum, a contract wallet, the third-party check, and the two relayed exits) and <code>test/nodejs/products.test.ts</code> (a wallet signs both messages and a relayer submits them, on a deployed vault; one added to a running core and used; a whole deployment that asks for one, and the check refusing a stack that lost it)</li>
-      <li>Deployment: <code>ignition/parts.ts</code>, used by <code>Core.ts</code> and <code>CoreParts.ts</code>; the check in <code>assertHandedOver</code>, <code>test/nodejs/fixtures.ts</code></li>
+      <li>Deployment: <code>ignition/parts.ts</code>, used by <code>Core.ts</code> and <code>CoreParts.ts</code>; the check in <code>handoverFailures</code>, <code>scripts/lib/check.ts</code></li>
     </ul>
   </div>
 </section>
