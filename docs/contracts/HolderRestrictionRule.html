@@ -201,7 +201,7 @@
 <section id="order">
   <div class="prose">
     <h2>Where it sits, and who lists it</h2>
-    <p>Every product in every profile of <code>ignition/profiles.ts</code> lists it. In the demo deployment (<code>full</code>, through <code>RULE_ORDER</code>) it is third on the intent token and both vaults, after the credential check and the minimum position. In the other profiles (<code>PLAIN_RULES</code>) it is second, after the credential check.</p>
+    <p>Every product of every profile in <code>ignition/profiles.ts</code> lists it, except the <code>cash</code> profile's, whose list is the credential rule and the supply cap. In the demo deployment (<code>full</code>, through <code>RULE_ORDER</code>) it is third on the intent token and both vaults, after the credential check and the minimum position. In the profiles that use <code>PLAIN_RULES</code> it is second, after the credential check.</p>
   </div>
 </section>
 
@@ -256,7 +256,7 @@
     <ul class="plain">
       <li><b>It locks a holder, not a tranche.</b> A lockup covers the whole balance, and there is one unlock time per holder per token.</li>
       <li><b>It has no exception for enforcement on the receiving side.</b> A forced transfer or an enforcement mint into a frozen account is refused, so a quarantine account must not be frozen.</li>
-      <li><b>It does not cover a stolen agent key.</b> Whoever holds <code>AGENT_ROLE</code> can lock or freeze any holder, at once, with no delay. The post-deploy check (<code>assertHandedOver</code>) looks at the deployment's <code>agent</code> account: unless the profile names the exception, if that account holds the role it must answer <code>getThreshold()</code> with 2 or more. A grant to an address the check was not told about goes unseen. Every profile in <code>ignition/profiles.ts</code> names it, as demo signers, so a real deployment has to state its own.</li>
+      <li><b>It does not cover a stolen agent key.</b> Whoever holds <code>AGENT_ROLE</code> can lock or freeze any holder, at once, with no delay. The post-deploy check (<code>npm run check</code>) looks at the deployment's <code>agent</code> account: unless the profile names the exception, if that account holds the role it must answer <code>getThreshold()</code> with 2 or more. A grant to an address the check was not told about goes unseen. Every profile in <code>ignition/profiles.ts</code> names it, as demo signers, so a real deployment has to state its own.</li>
     </ul>
   </div>
 </section>
@@ -264,7 +264,7 @@
 <section id="connected">
   <div class="prose"><h2>Connected to</h2></div>
   <div class="cards">
-    <a class="card" href="ComplianceHook.html"><span class="name">ComplianceHook</span><p>Asks this rule in every profile's list.</p></a>
+    <a class="card" href="ComplianceHook.html"><span class="name">ComplianceHook</span><p>Asks this rule in every profile's list except <code>cash</code>'s.</p></a>
     <a class="card" href="PolicyGatedERC20Upgradeable.html"><span class="name">PolicyGatedERC20Upgradeable</span><p>Where the agent runs <code>forcedTransfer</code> and the token's own frozen amounts.</p></a>
     <a class="card" href="CredentialRule.html"><span class="name">CredentialRule</span><p>What a quarantine account must also pass to receive a forced transfer.</p></a>
     <a class="card" href="BaseRule.html"><span class="name">BaseRule</span><p>The parent this rule inherits from.</p></a>

@@ -175,7 +175,7 @@
     <li><div><b>The deposit side.</b> For each controller the contract reads <code>claimableDepositRequest(0, controller)</code>. If it is not zero, it calls <code>deposit(assets, controller, controller)</code> for the whole amount: the shares are minted to the controller (<code>test_AnyoneDeliversTheSharesOfASettledDepositToItsController</code>).</div></li>
     <li><div><b>The redemption side.</b> It reads <code>claimableRedeemRequest(0, controller)</code>. If it is not zero, it calls <code>redeem(shares, controller, controller)</code> for the whole amount: the vault pays the cash to the controller (<code>test_AnyoneDeliversTheCashOfASettledRedemptionToItsController</code>).</div></li>
     <li><div><b>A claim that went through</b> emits <code>ClaimDelivered(vault, controller, isDeposit, amount)</code>, where <code>amount</code> is the shares minted or the assets paid, and counts one towards the number the function returns.</div></li>
-    <li><div><b>A claim the vault refuses is skipped.</b> Each call to the vault is in a <code>try</code>. A revert emits <code>ClaimSkipped(vault, controller, isDeposit, reason)</code>, with the vault's revert data as <code>reason</code>, the claim stays with the vault, and the loop goes on to the next.</div></li>
+    <li><div><b>A claim the vault refuses is skipped.</b> Each claim call to the vault is in a <code>try</code>; the two reads of what is claimable are not, so a vault that reverts on a read reverts the whole call. A revert emits <code>ClaimSkipped(vault, controller, isDeposit, reason)</code>, with the vault's revert data as <code>reason</code>, the claim stays with the vault, and the loop goes on to the next.</div></li>
   </ol>
   <div class="prose">
     <ul class="plain">
@@ -335,7 +335,7 @@
     <ul class="plain">
       <li>Contract: <code>contracts/intents/SignedExit.sol</code>, interface <code>ISignedExit.sol</code></li>
       <li>Tests: <code>SignedExit.t.sol</code> (a redemption and a request on real vaults, the receiver and the vault's check on it, the minimum, the window, replay, cancelling, a permit submitted first, the nonce bitmap, claims delivered and skipped, and the hash) and <code>test/nodejs/products.test.ts</code> (one added to a running core, a wallet signs both messages and a relayer submits them on a deployed vault, and the check refusing a stack that lost it)</li>
-      <li>Deployment: <code>ignition/parts.ts</code>, used by <code>Core.ts</code> and <code>CoreParts.ts</code>; the check in <code>assertHandedOver</code>, <code>test/nodejs/fixtures.ts</code></li>
+      <li>Deployment: <code>ignition/parts.ts</code>, used by <code>Core.ts</code> and <code>CoreParts.ts</code>; the check in <code>handoverFailures</code>, <code>scripts/lib/check.ts</code></li>
     </ul>
   </div>
 </section>
