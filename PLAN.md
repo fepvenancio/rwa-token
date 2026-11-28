@@ -5276,6 +5276,28 @@ The owner had `solidity-auditor` run in its deep mode on the `paris` line, 44 co
 - **Withdrawals were read for the same order** and need no change: `last` falls, the portfolio raises, the vault pulls, shares burn, and only then is the receiver paid, so a call from the receiver finds the books already settled.
 - **Gates.** `npx hardhat test`: 2410 passing (2176 solidity, 234 nodejs). Typecheck, Solhint and `forge fmt` clean, Slither 0 results. Halmos and the reproducible build left to CI.
 
+### The pages, `README.md` and `SECURITY.md` read against the code (2026-11-27)
+
+The owner asked for the docs to be checked for accuracy. Every page, `README.md` and `SECURITY.md` were read statement by statement against the contracts, the modules, the scripts and the workflows, and each reported error was confirmed in the code before a sentence changed. No contract, test or script changes.
+
+**What was out of date, and why.** Almost all of it predates one of four changes:
+
+1. **The `cash` profile.** Pages said two profiles name the executors, that no profile is a gated cash token, that every profile lists `HolderRestrictionRule`, that no shipped profile lists `SupplyCapRule`, and counted eight, nine or ten profiles. There are eleven, and `cash` lists `CredentialRule` and `SupplyCapRule`.
+2. **The guardian revoking `MINTER_ROLE`, `BURNER_ROLE` and `AGENT_ROLE`.** The token page's function table and three sentences on the roles page still gave the timelock as the only way.
+3. **Tests and mocks out of `contracts/`.** One sentence said tests sit next to each rule, and the overview counted 42 contracts "test mocks aside"; there are 44.
+4. **The deposit order on the 4626.** The diagram still credited `last` before the pull. It now shows pull, mint, forward, count, as the code and the page's own text do.
+
+**Single statements.** The post-deploy check is `npm run check`; pages named the test wrapper `assertHandedOver` as the check, and one said nothing runs it on a live deployment. The deployment page listed the order settlement under what the check does not read, and the check reads its code and its signing domain. The 7540's second contract's sizes are now 18,573, 22,451 and 41,409 bytes. `SECURITY.md`'s table of inline Slither comments named two functions that do not exist or carry no comment, missed three comments, and listed `reentrancy-events` for two functions that have no such comment. The statements that `InterfaceFreeze.t.sol` dates each re-pin now say that the three re-pins of 2026-11-19 carry no dated note.
+
+**Two more, outside the pages, changed on the owner's word the same day ("Yes, fix both").**
+
+| # | What | What changed |
+|---|---|---|
+| D1 | `IFund.isClassIntact`'s NatSpec says a token naming a hook with no code makes it revert; the code returns false, and the pages say false | The sentence now says it answers false and does not revert. The interfaces are frozen (rule 4): the owner reopened this one for the sentence, and no id moves |
+| D2 | The comment on the `cash` profile in `ignition/profiles.ts` names the parameter `cashSupplyCap`; the module reads `supplyCap`, and `cashSupplyCap` is only the test fixture's key | The comment names `supplyCap` |
+
+**Not checked.** Gas figures, what each named test asserts beyond its existence and title, the dated Aderyn and mutation records, statements about outside standards and tokens, and `CLAUDE.md` beyond the names and paths it cites.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5302,3 +5324,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 15. A second review after `v0.3.1` (2026-11-23): the sweep guard built, three limits stated. Open: nothing; the tags do not have the guard.
 16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
+18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.

@@ -42,7 +42,7 @@ In scope, everything under `contracts/`, which holds no test and no mock: the te
 | Pricing | `nav/NavDesk` (immutable, not attested: it acts by the `SETTLER_ROLE` it holds), `nav/FeeModel` (immutable, attested as `FEE_MODEL`) |
 | Distribution | `distribution/Distributor` (immutable, one per token, not attested: it holds its own funding and asks the token for roles) |
 | Escrow | `escrow/LienVault` (immutable, no role table and no role on any token, not attested: it holds pledged tokens under liens, and asks a token for its `AGENT_ROLE` at call time for `recover` alone) |
-| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `test/solidity/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates each re-pin, most recently 2026-11-13 for ERC-8473; an interface added since then for a new contract is pinned there too; they are frozen again) |
+| Interfaces | `interfaces/*` (frozen; ERC-165 ids, event topics and reason codes pinned by `test/solidity/InterfaceFreeze.t.sol`; the owner has reopened them on instruction several times, and `InterfaceFreeze.t.sol` dates most re-pins, up to 2026-11-13 for ERC-8473. The latest, of 2026-11-19, are `IFund` and `ICredentialRegistry` for entities and `IDistributor` for `claimBatch`, which the test pins without a dated note. An interface added since then for a new contract is pinned there too; they are frozen again) |
 
 Also in scope: `ignition/modules/{Core,CoreHandover,CoreParts,PartsHandover,Fund,Legos,Product,FundOpen,roles}.ts`,
 `ignition/parts.ts` and `ignition/profiles.ts`, which carry the deployment order, the parts a core deploys and their hand-over,
@@ -529,18 +529,19 @@ Inline suppressions (each carries its reason on the line above, in the source):
 |---|---|---|
 | `PolicyGatedERC20Upgradeable` `forcedTransfer` | `reentrancy-events` | Event after `afterTransfer`; re-entry is blocked by `_move`'s guard and the hook is attested |
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
-| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_takesFrozenTokens`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_availableToMove`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
 | `Distributor.sweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
-| `Gated721` `canTransfer`, `canTransferWithReason`, `_move`, `_frozenInTheWay` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `Gated721` `canTransfer`, `canTransferWithReason`, `_move` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated1155` `canTransfer`, `canTransferWithReason`, `_move`, `_availableToMove` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
-| `FundHoldersRule` `after_`, `_senderLeavesFund` | `incorrect-equality` | Same definition of a holder, for a class balance |
+| `FundHoldersRule` `after_`, `_senderLeavesFund`, `onInstall` | `incorrect-equality` | Same definition of a holder, for a class balance; in `onInstall` a supply compared with zero, because an empty class has no investor to count |
 | `FundHoldersRule` `_senderLeavesFund`, `_classReason` | `unused-return` | Only the fields the call needs are read from `admission`; `_senderLeavesFund` needs the sender's classes and exemption, since the rest was read for the receiver, and `_classReason` needs the class number and the installed rule |
 | `CredentialRegistry` `profileOf`, `isVerified` | `incorrect-equality` | Compares an enum standing with a constant, not a balance. The lapse itself is a strict `>` on the time, so a record reads `ACTIVE` through its last second |
 | `CredentialRule` `_sendReason` | `unused-return` | Only the standing decides for a sender |
 | `Fund` `positionsOf` | `uninitialized-local` | The class count and the entries written start at zero by design |
+| `Fund` `_joinKey`, `_leaveKey` | `incorrect-equality` | Compares a count of accounts with zero, not a balance |
 | `HolderRestrictionRule` `setLockup` | `uninitialized-local` | The stored unlock time starts at zero, the value of a cleared lockup |
 | `Gated7540Settlement` `settlePeriod`, `_strike`, `_net` | `reentrancy-no-eth`, `boolean-cst`, `arbitrary-send-erc20` | The book is written before the burn and `_net` writes no state: what Slither reads as a write is the storage pointer. A boolean mapping key is not a misused constant. The settler names the cash account, and only one that approved the vault can be pulled from; the role belongs to a `NavDesk`, and `SETTLER_ROLE` is timelock-granted |
 | `Distributor.approve` | `arbitrary-send-erc20` | It pulls from the funder a maker named and a different checker approved, and only an account that approved this contract can be pulled from |
@@ -548,7 +549,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `ERC4626CallValidator` | `unused-state` | Slither does not see a constant used as a slice's bound |
 | `SignedEntry` | `arbitrary-send-erc20`, `arbitrary-send-erc20-permit`, `reentrancy-events`, `unused-return` | The investor signed the entry naming these assets, checked first. What it bought is known only after the vault's call, and the nonce was spent before it. A 7540 request returns the aggregated id, 0, which says nothing |
 | `SignedExit` | `reentrancy-events`, `calls-loop`, `unused-return` | What an exit or a claim delivered is known only after the vault's call, so its event follows it; an exit's nonce is spent before any call and a claim keeps no state. `claimFor` calls the vault for each controller on purpose, and a hostile vault gains nothing: the contract holds nothing. `requestRedeem` returns the aggregated request id, 0 |
-| `GuardedAccount` `execute` | `unused-return`, `reentrancy-events` | A permission is a timelock decision and the validator has judged the parameters, so what the call returns is not needed. Each call's event comes before that call, so in a batch it follows the earlier calls, which is the order they were made in |
+| `GuardedAccount` `execute` | `unused-return` | A permission is a timelock decision and the validator has judged the parameters, so what the call returns is not needed |
 | `Gated4626Management` `collectFees`, `Gated4626Vault` `_withdraw` | `arbitrary-send-erc20` | The portfolio gave this vault an allowance at construction, for this; the recipient is the one the attested model names |
 | `Gated7540Vault` `_toSettlement`, `Gated4626Vault` `_toManagement` | `unused-return` | The functions handed to the second contract return nothing, and the target is the implementation's own immutable |
 | `SettlementWindowRule` | `weak-prng` | Calendar arithmetic on the timestamp, not randomness |
@@ -559,7 +560,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `Portfolio` `_takeOff`, `ERC4626Adapter` `allocate`, `deallocate`, `_ask` | `unused-return` | The list removal is false only if the adapter was not there, which the caller has checked; the portfolio measures what a target move changed; a read needs only the first word of the answer |
 | `Gated7540Vault` | `missing-inheritance` | `IERC7575` re-declares inherited ERC-4626 functions; conformance pinned by ERC-165 id `0x2f0a18c5` |
 | `Gated7540Vault` `requestDeposit` | `arbitrary-send-erc20` | `owner` is the caller or an approved operator. Fuzzed: a non-operator with a victim owner reverts and moves nothing. Removing the guard fails 2 tests |
-| `ProxyDeployer` `deploy` | `unused-return`, `reentrancy-events` | `initialize` returns nothing; success is checked by the post-init assertions. The event after it names a proxy this owner-only call created and initialised, so nothing in it is stale |
+| `ProxyDeployer` `deploy` | `unused-return` | `initialize` returns nothing; success is checked by the post-init assertions |
 | `DvPExecutor` `canExecuteDvPGated`, `canExecuteDvP3009` | `unused-return` | The token's `ok` is `reason == TRANSFER_OK`, so the reason carries it |
 | `OrderSettlement` `_settle`, `_move` | `reentrancy-events`, `reentrancy-balance`, `low-level-calls`, `arbitrary-send-erc20` | `OrderFilled` follows the two legs: the entry point is guarded and what was filled is recorded before either token is called. The receiver's balance is read before and after its leg on purpose, to see what it received. The ERC-20 leg is a low-level `transferFrom` so that the token's own error can be reported with the fill's index and a token that returns nothing is accepted; the maker signed the order naming that token and amount, which is checked first |
 | `TokenProxy` `_unsafeAllowUninitialized` | `dead-code` | Called from `ERC1967Proxy`'s constructor; Slither does not trace it through the override |
@@ -568,7 +569,7 @@ Aderyn 0.6.8 (Cyfrin) was a second CI gate from 2026-10-17 to 2026-11-14, when i
 upstream on 2026-11-13 and its release binaries were deleted, so the pinned binary can no longer be fetched. Its last
 run, in CI before the binaries were removed, had 0 findings. Nothing checks the tables
 below any longer; they record what was accepted while the gate ran, and the inline `aderyn-ignore` comments and
-`aderyn.toml` are kept as that record. Slither is the static-analysis gate. First run: 5 high and 13 low
+`aderyn.toml` are kept as that record. A row names functions as they were then: `CredentialRule._checkSender` is now `_sendReason`. Slither is the static-analysis gate. First run: 5 high and 13 low
 detector types. One real fix: `ProxyDeployer`'s constructor parameter shadowed `Ownable._owner` and was renamed. Every
 other finding is acknowledged below. Where a finding is a real property rather than a false positive, a test pins it.
 
@@ -643,7 +644,7 @@ The compiler itself gives the shipped contracts no warning. Its warnings are in 
 
 ## 5. Mutation-testing results
 
-Each row is a bug deliberately planted, the tests that caught it, then the file restored from git. Rows before 2026-10-30 name `Components` and `Activate`, now `Core`, `CoreHandover` and `Product`. Counts are the failing tests in the run that recorded the row. The shared hook's own authority (who may call `setRules`, the per-token keying, `afterTransfer` from the token only) is pinned by unit and integration tests, not by a planted-bug row.
+Each row is a bug deliberately planted, the tests that caught it, then the file restored from git. Rows before 2026-10-30 name `Components` and `Activate`, now `Core`, `CoreHandover` and `Product`. A row names functions as they were when it was recorded: `_claimMint` and `_claimDeposit` are now `_claimShares` and `_claimCash`, and `fulfillRedeem` gave way to `settlePeriod`. Counts are the failing tests in the run that recorded the row. The shared hook's own authority (who may call `setRules`, the per-token keying, `afterTransfer` from the token only) is pinned by unit and integration tests, not by a planted-bug row.
 
 | Area | Planted bug | Caught by |
 |---|---|---|

@@ -178,7 +178,7 @@ Together with the class tokens' own `Transfer` events, `HolderClassesUpdated`, `
 ## Why it is built this way
 
 - **State in the fund, policy in the rule.** The fund records and the rule decides. Replacing the rule keeps the count and the masks, because they do not live in the rule.
-- **One word per account, one for the fund.** A class mask, the key and the exempt flag fit one storage word, and the rule, the count and the cap share another, so the rule's first question costs one call (`admission`). It asks `countedWith` as well only for a receiver that holds no class and is not exempt.
+- **One word per account, one for the fund.** A class mask, the key and the exempt flag fit one storage word, and the rule, the count and the cap share another, so the rule's first question costs one call (`admission`). It asks `countedWith` as well for a receiver that holds no class and is not exempt, and at a full fund for the sender.
 - **The key is remembered, not read again.** An address leaves the key it was counted under, so a change in the registry cannot make the fund lower a key it did not raise. For the same reason the rule judges a sender by the stored key, and its pre-flight agrees with the write while a registry change waits for a `rekey` (`test_WhenTheRegistryUnlinksASenderAndNobodyRekeys_TheDecisionStillFollowsTheCount`).
 - **Key zero is an address on its own.** It does not use a counter, so addresses with no entity are not one shared investor.
 - **Supply must be zero at registration.** The fund cannot discover holders it did not see, so a class joins before anyone holds it, and the count is right from the first unit.
