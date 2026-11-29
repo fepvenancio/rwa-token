@@ -62,8 +62,8 @@ contract LienAgent is ILienAgent {
     uint256 _lienId,
     uint256 _amount
   ) external {
-    Lien storage _lien = _open(_lienId);
-    if (msg.sender != _lien.pledgor) revert LienAgent_Unauthorized(msg.sender);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
+    if (msg.sender != _pledgor) revert LienAgent_Unauthorized(msg.sender);
     if (_amount == 0) revert LienAgent_InvalidValue();
     _book(_lien.token, msg.sender, _amount);
     _lien.amount += _amount;
@@ -75,9 +75,9 @@ contract LienAgent is ILienAgent {
     uint256 _lienId,
     uint256 _amount
   ) external {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienAgent_Unauthorized(msg.sender);
-    _lower(_lienId, _lien, _amount);
+    _lower(_lienId, _lien, _lien.token, _pledgor, _amount);
     emit LienReleased(_lienId, _amount);
   }
 
@@ -86,10 +86,10 @@ contract LienAgent is ILienAgent {
     uint256 _lienId,
     uint256 _amount
   ) external {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienAgent_Unauthorized(msg.sender);
-    (address _token, address _pledgor) = (_lien.token, _lien.pledgor);
-    _lower(_lienId, _lien, _amount);
+    address _token = _lien.token;
+    _lower(_lienId, _lien, _token, _pledgor, _amount);
     emit LienSeized(_lienId, msg.sender, _amount);
 
     // The token judges the seizure as the plain transfer it stands for, with the lien already lowered, so its policy
@@ -105,7 +105,7 @@ contract LienAgent is ILienAgent {
     uint256 _lienId,
     address _newBeneficiary
   ) external {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien,) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienAgent_Unauthorized(msg.sender);
     _checkAccount(_newBeneficiary);
     _lien.beneficiary = _newBeneficiary;
@@ -116,11 +116,12 @@ contract LienAgent is ILienAgent {
   function cancel(
     uint256 _lienId
   ) external {
-    Lien storage _lien = _open(_lienId);
-    uint256 _amount = _lien.amount;
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
+    (address _token, uint256 _amount) = (_lien.token, _lien.amount);
     // The token is asked who its agent is, as the other legos ask their vault. A token with no such role reverts here.
-    if (!IAccessControl(_lien.token).hasRole(AGENT_ROLE, msg.sender)) revert LienAgent_Unauthorized(msg.sender);
-    _lower(_lienId, _lien, _amount);
+    if (!IAccessControl(_token).hasRole(AGENT_ROLE, msg.sender)) revert LienAgent_Unauthorized(msg.sender);
+    pledgedOf[_token][_pledgor] -= _amount;
+    delete _liens[_lienId];
     emit LienCancelled(_lienId, _amount, msg.sender);
   }
 
@@ -164,31 +165,42 @@ contract LienAgent is ILienAgent {
    * @notice Takes an amount off a lien and off its pledgor's total, and closes a lien that holds nothing
    * @param _lienId The lien
    * @param _lien The lien, in storage
+   * @param _token The lien's token
+   * @param _pledgor The lien's pledgor
    * @param _amount The amount, not zero and not above what the lien holds
    */
   function _lower(
     uint256 _lienId,
     Lien storage _lien,
+    address _token,
+    address _pledgor,
     uint256 _amount
   ) internal {
     if (_amount == 0) revert LienAgent_InvalidValue();
     uint256 _held = _lien.amount;
     if (_amount > _held) revert LienAgent_ExceedsLien(_lienId, _amount, _held);
-    pledgedOf[_lien.token][_lien.pledgor] -= _amount;
-    if (_amount == _held) delete _liens[_lienId];
-    else _lien.amount = _held - _amount;
+    pledgedOf[_token][_pledgor] -= _amount;
+    if (_amount == _held) {
+      delete _liens[_lienId];
+    } else {
+      unchecked {
+        _lien.amount = _held - _amount;
+      }
+    }
   }
 
   /**
    * @notice A lien that exists and holds something, or a revert
    * @param _lienId The lien
    * @return _lien It, in storage
+   * @return _pledgor Its pledgor
    */
   function _open(
     uint256 _lienId
-  ) internal view returns (Lien storage _lien) {
+  ) internal view returns (Lien storage _lien, address _pledgor) {
     _lien = _liens[_lienId];
-    if (_lien.pledgor == address(0)) revert LienAgent_NoLien(_lienId);
+    _pledgor = _lien.pledgor;
+    if (_pledgor == address(0)) revert LienAgent_NoLien(_lienId);
   }
 
   /**
@@ -216,8 +228,11 @@ contract LienAgent is ILienAgent {
       // aderyn-ignore-next-line(empty-block)
       try IComplianceHook(_hook).rules(_token) returns (IComplianceRule[] memory _list) {
         uint256 _length = _list.length;
-        for (uint256 _i; _i < _length; ++_i) {
+        for (uint256 _i; _i < _length;) {
           if (address(_list[_i]) == address(RULE)) return true;
+          unchecked {
+            ++_i;
+          }
         }
       } catch {}
     } catch {}

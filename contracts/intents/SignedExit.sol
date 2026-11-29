@@ -34,8 +34,11 @@ contract SignedExit is EIP712, ISignedExit {
   function cancelExit(
     bytes32 _nonce
   ) external {
-    if (_nonceUsed(msg.sender, _nonce)) revert SignedExit_NonceUsed();
-    _useNonce(msg.sender, _nonce);
+    uint256 _word = uint256(_nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_nonce) & 0xff);
+    uint256 _bits = _nonces[msg.sender][_word];
+    if (_bits & _mask != 0) revert SignedExit_NonceUsed();
+    _nonces[msg.sender][_word] = _bits | _mask;
     emit ExitCancelled(msg.sender, _nonce);
   }
 
@@ -52,14 +55,16 @@ contract SignedExit is EIP712, ISignedExit {
     // One controller cannot stop the others: a claim the vault refuses is passed over and stays with the vault. The
     // vault is the caller's choice; nothing here is this contract's own, so a hostile one gains nothing.
     // slither-disable-start calls-loop
-    for (uint256 _i; _i < _count; ++_i) {
+    for (uint256 _i; _i < _count;) {
       address _controller = _controllers[_i];
       uint256 _assets = IERC7540Deposit(_vault).claimableDepositRequest(0, _controller);
       if (_assets != 0) {
         // The controller is the receiver: the shares can go nowhere else.
         try IERC7540Deposit(_vault).deposit(_assets, _controller, _controller) returns (uint256 _shares) {
           emit ClaimDelivered(_vault, _controller, true, _shares);
-          ++_delivered;
+          unchecked {
+            ++_delivered;
+          }
         } catch (bytes memory _reason) {
           emit ClaimSkipped(_vault, _controller, true, _reason);
         }
@@ -69,10 +74,15 @@ contract SignedExit is EIP712, ISignedExit {
         // On a 7540 the third argument of `redeem` is the controller. Again the controller is the receiver.
         try IERC4626(_vault).redeem(_claimableShares, _controller, _controller) returns (uint256 _paid) {
           emit ClaimDelivered(_vault, _controller, false, _paid);
-          ++_delivered;
+          unchecked {
+            ++_delivered;
+          }
         } catch (bytes memory _reason) {
           emit ClaimSkipped(_vault, _controller, false, _reason);
         }
+      }
+      unchecked {
+        ++_i;
       }
     }
     // slither-disable-end calls-loop
@@ -110,7 +120,7 @@ contract SignedExit is EIP712, ISignedExit {
     address _holder,
     bytes32 _nonce
   ) external view returns (bool _used) {
-    _used = _nonceUsed(_holder, _nonce);
+    _used = _nonces[_holder][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
   }
 
   /// @inheritdoc ISignedExit
@@ -132,38 +142,17 @@ contract SignedExit is EIP712, ISignedExit {
   ) private returns (bytes32 _hash) {
     if (block.timestamp > _exit.deadline) revert SignedExit_Expired();
     if (block.timestamp < _exit.validAfter) revert SignedExit_NotYetValid();
-    if (_nonceUsed(_exit.holder, _exit.nonce)) revert SignedExit_NonceUsed();
+    address _holder = _exit.holder;
+    uint256 _word = uint256(_exit.nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_exit.nonce) & 0xff);
+    uint256 _bits = _nonces[_holder][_word];
+    if (_bits & _mask != 0) revert SignedExit_NonceUsed();
     if (_exit.asynchronous) {
       if (_exit.minAssets != 0) revert SignedExit_MinimumOnARequest();
-      if (_exit.receiver != _exit.holder) revert SignedExit_ReceiverOnARequest();
+      if (_exit.receiver != _holder) revert SignedExit_ReceiverOnARequest();
     }
     _hash = exitHash(_exit);
-    if (!SignatureChecker.isValidSignatureNow(_exit.holder, _hash, _sig)) revert SignedExit_BadSignature();
-    _useNonce(_exit.holder, _exit.nonce);
-  }
-
-  /**
-   * @notice Marks a holder's nonce as used
-   * @param _holder The holder
-   * @param _nonce The nonce
-   */
-  function _useNonce(
-    address _holder,
-    bytes32 _nonce
-  ) private {
-    _nonces[_holder][uint256(_nonce) >> 8] |= 1 << (uint256(_nonce) & 0xff);
-  }
-
-  /**
-   * @notice Whether a holder's nonce was used or cancelled
-   * @param _holder The holder
-   * @param _nonce The nonce
-   * @return _used True if used
-   */
-  function _nonceUsed(
-    address _holder,
-    bytes32 _nonce
-  ) private view returns (bool _used) {
-    _used = _nonces[_holder][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
+    if (!SignatureChecker.isValidSignatureNowCalldata(_holder, _hash, _sig)) revert SignedExit_BadSignature();
+    _nonces[_holder][_word] = _bits | _mask;
   }
 }

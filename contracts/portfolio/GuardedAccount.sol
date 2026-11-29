@@ -84,9 +84,10 @@ contract GuardedAccount is IGuardedAccount {
     uint256 _count = _calls.length;
     // All or nothing, by design: a batch that moves money must not half-run.
     // aderyn-ignore-next-line(require-revert-in-loop)
-    for (uint256 _i; _i < _count; ++_i) {
-      address _target = _calls[_i].target;
-      bytes calldata _data = _calls[_i].data;
+    for (uint256 _i; _i < _count;) {
+      Call calldata _call = _calls[_i];
+      address _target = _call.target;
+      bytes calldata _data = _call.data;
       bytes4 _selector = _data.length < 4 ? bytes4(0) : bytes4(_data);
       address _validator = validatorOf[_target][_selector];
       if (_validator == address(0) || !ICallValidator(_validator).validate(address(this), _target, _data)) {
@@ -96,6 +97,9 @@ contract GuardedAccount is IGuardedAccount {
       // A permission is a timelock decision, and the validator has judged these parameters. What it returns is not needed.
       // slither-disable-next-line unused-return
       Address.functionCall(_target, _data); // aderyn-ignore(unchecked-return)
+      unchecked {
+        ++_i;
+      }
     }
   }
 

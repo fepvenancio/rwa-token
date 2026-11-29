@@ -70,8 +70,11 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
     bytes32 _nonce
   ) external {
     address _maker = _msgSender();
-    if (_isCancelled(_maker, _nonce)) revert OrderSettlement_NonceCancelled();
-    _cancelled[_maker][uint256(_nonce) >> 8] |= 1 << (uint256(_nonce) & 0xff);
+    uint256 _word = uint256(_nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_nonce) & 0xff);
+    uint256 _bits = _cancelled[_maker][_word];
+    if (_bits & _mask != 0) revert OrderSettlement_NonceCancelled();
+    _cancelled[_maker][_word] = _bits | _mask;
     emit OrderCancelled(_maker, _nonce);
   }
 
@@ -84,9 +87,14 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   function settle(
     Fill[] calldata _fills
   ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
+    bytes32 _prevFirst = bytes32(0);
+    bytes32 _prevSecond = bytes32(0);
     uint256 _count = _fills.length;
-    for (uint256 _i; _i < _count; ++_i) {
-      _settle(_i, _fills[_i]);
+    for (uint256 _i; _i < _count;) {
+      (_prevFirst, _prevSecond) = _settle(_i, _prevFirst, _prevSecond, _fills[_i]);
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -107,7 +115,8 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   function canFill(
     Fill calldata _fill
   ) external view returns (Refusal _refusal, bool _secondOrder, bytes32 _tokenReason) {
-    (_refusal, _secondOrder) = _refuses(_fill, orderHash(_fill.first), orderHash(_fill.second));
+    (_refusal, _secondOrder,,) =
+      _refuses(bytes32(0), bytes32(0), orderHash(_fill.first), orderHash(_fill.second), _fill);
     if (_refusal != Refusal.NONE) return (_refusal, _secondOrder, bytes32(0));
 
     bool _refused;
@@ -146,7 +155,15 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   function orderHash(
     Order calldata _order
   ) public view returns (bytes32 _hash) {
-    _hash = _hashTypedDataV4(keccak256(abi.encode(_ORDER_TYPEHASH, _order)));
+    uint256 _freeMem;
+    assembly ('memory-safe') {
+      _freeMem := mload(0x40)
+    }
+    bytes32 _structHash = keccak256(abi.encode(_ORDER_TYPEHASH, _order));
+    assembly {
+      mstore(0x40, _freeMem)
+    }
+    _hash = _hashTypedDataV4(_structHash);
   }
 
   /// @inheritdoc AccessControl
@@ -159,21 +176,30 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   /**
    * @notice Settles one fill: the checks, what both orders have filled, the two legs, the two events
    * @param _index The fill's place in the batch, for the errors
+   * @param _prevFirst Order hash verified for the previous fill's first order, or zero
+   * @param _prevSecond Order hash verified for the previous fill's second order, or zero
    * @param _fill The fill
+   * @return _firstHash The first order's hash
+   * @return _secondHash The second order's hash
    */
   function _settle(
     uint256 _index,
+    bytes32 _prevFirst,
+    bytes32 _prevSecond,
     Fill calldata _fill
-  ) internal {
-    bytes32 _firstHash = orderHash(_fill.first);
-    bytes32 _secondHash = orderHash(_fill.second);
-    (Refusal _refusal, bool _secondOrder) = _refuses(_fill, _firstHash, _secondHash);
+  ) internal returns (bytes32 _firstHash, bytes32 _secondHash) {
+    _firstHash = orderHash(_fill.first);
+    _secondHash = orderHash(_fill.second);
+    (Refusal _refusal, bool _secondOrder, uint256 _firstFilled, uint256 _secondFilled) =
+      _refuses(_prevFirst, _prevSecond, _firstHash, _secondHash, _fill);
     if (_refusal != Refusal.NONE) revert OrderSettlement_FillRefused(_index, _refusal, _secondOrder);
 
     // Recorded before either token is called, and the entry point is guarded: a token that calls back cannot fill an
     // order twice.
-    filled[_firstHash] += _fill.firstGives;
-    filled[_secondHash] += _fill.secondGives;
+    unchecked {
+      filled[_firstHash] = _firstFilled + _fill.firstGives;
+      filled[_secondHash] = _secondFilled + _fill.secondGives;
+    }
 
     _move(_index, false, _fill.first, _fill.second.maker, _fill.firstGives);
     _move(_index, true, _fill.second, _fill.first.maker, _fill.secondGives);
@@ -227,62 +253,92 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   }
 
   /**
-   * @notice The first of the contract's own checks a fill fails
-   * @param _fill The fill
+   * @notice The first of the contract's own checks a fill fails, along with both orders' loaded filled amounts
+   * @param _prevFirst Order hash verified in the preceding fill's first leg, or zero
+   * @param _prevSecond Order hash verified in the preceding fill's second leg, or zero
    * @param _firstHash The first order's hash
    * @param _secondHash The second order's hash
+   * @param _fill The fill
    * @return _refusal The refusal, or `NONE`
    * @return _secondOrder True when it is about the second order
+   * @return _firstFilled What the first order had filled before this fill
+   * @return _secondFilled What the second order had filled before this fill
    */
   function _refuses(
-    Fill calldata _fill,
+    bytes32 _prevFirst,
+    bytes32 _prevSecond,
     bytes32 _firstHash,
-    bytes32 _secondHash
-  ) internal view returns (Refusal _refusal, bool _secondOrder) {
-    if (_fill.firstGives == 0 || _fill.secondGives == 0) return (Refusal.ZERO_AMOUNT, false);
+    bytes32 _secondHash,
+    Fill calldata _fill
+  ) internal view returns (Refusal _refusal, bool _secondOrder, uint256 _firstFilled, uint256 _secondFilled) {
+    if (_fill.firstGives == 0 || _fill.secondGives == 0) return (Refusal.ZERO_AMOUNT, false, 0, 0);
     _refusal = _shape(_fill.first);
-    if (_refusal != Refusal.NONE) return (_refusal, false);
+    if (_refusal != Refusal.NONE) return (_refusal, false, 0, 0);
     _refusal = _shape(_fill.second);
-    if (_refusal != Refusal.NONE) return (_refusal, true);
-    if (_fill.first.maker == _fill.second.maker) return (Refusal.SELF_FILL, false);
-    if (!_cross(_fill.first, _fill.second)) return (Refusal.DO_NOT_CROSS, false);
+    if (_refusal != Refusal.NONE) return (_refusal, true, 0, 0);
+    if (_fill.first.maker == _fill.second.maker) return (Refusal.SELF_FILL, false, 0, 0);
+    if (!_cross(_fill.first, _fill.second)) return (Refusal.DO_NOT_CROSS, false, 0, 0);
 
-    _refusal = _state(_fill.first, _firstHash, _fill.firstSig, _fill.second.maker, _fill.firstGives, _fill.secondGives);
-    if (_refusal != Refusal.NONE) return (_refusal, false);
-    _refusal =
-      _state(_fill.second, _secondHash, _fill.secondSig, _fill.first.maker, _fill.secondGives, _fill.firstGives);
+    (_refusal, _firstFilled) = _state(
+      _fill.second.maker,
+      _firstHash != bytes32(0) && (_firstHash == _prevFirst || _firstHash == _prevSecond),
+      _fill.first,
+      _firstHash,
+      _fill.firstSig,
+      _fill.firstGives,
+      _fill.secondGives
+    );
+    if (_refusal != Refusal.NONE) return (_refusal, false, 0, 0);
+
+    (_refusal, _secondFilled) = _state(
+      _fill.first.maker,
+      _secondHash != bytes32(0) && (_secondHash == _prevFirst || _secondHash == _prevSecond),
+      _fill.second,
+      _secondHash,
+      _fill.secondSig,
+      _fill.secondGives,
+      _fill.firstGives
+    );
     _secondOrder = _refusal != Refusal.NONE;
   }
 
   /**
    * @notice What an order's own state and terms say about a fill of it
+   * @param _counterparty The other maker
+   * @param _sigCached True when `_hash` was already verified in the immediately preceding fill of the same batch
    * @param _order The order
    * @param _hash Its hash
    * @param _sig Its maker's signature
-   * @param _counterparty The other maker
    * @param _gives What its maker gives in this fill
    * @param _receives What its maker receives in this fill
    * @return _refusal The refusal, or `NONE`
+   * @return _alreadyFilled What the order has filled so far
    */
   function _state(
+    address _counterparty,
+    bool _sigCached,
     Order calldata _order,
     bytes32 _hash,
     bytes calldata _sig,
-    address _counterparty,
     uint256 _gives,
     uint256 _receives
-  ) internal view returns (Refusal _refusal) {
-    if (block.timestamp > _order.deadline) return Refusal.EXPIRED;
-    if (block.timestamp < _order.validAfter) return Refusal.NOT_YET_VALID;
-    if (_isCancelled(_order.maker, _order.nonce)) return Refusal.CANCELLED;
-    if (_order.taker != address(0) && _order.taker != _counterparty) return Refusal.WRONG_TAKER;
-    if (!SignatureChecker.isValidSignatureNow(_order.maker, _hash, _sig)) return Refusal.BAD_SIGNATURE;
-    // `_gives` is compared before it is added, so the sum cannot overflow.
-    if (_gives > _order.giveAmount - Math.min(filled[_hash], _order.giveAmount)) return Refusal.OVERFILLED;
-    if (_order.allOrNothing && _gives != _order.giveAmount) return Refusal.NOT_WHOLE;
+  ) internal view returns (Refusal _refusal, uint256 _alreadyFilled) {
+    if (block.timestamp > _order.deadline) return (Refusal.EXPIRED, 0);
+    if (block.timestamp < _order.validAfter) return (Refusal.NOT_YET_VALID, 0);
+    if (_isCancelled(_order.maker, _order.nonce)) return (Refusal.CANCELLED, 0);
+    if (_order.taker != address(0) && _order.taker != _counterparty) return (Refusal.WRONG_TAKER, 0);
+    // Only EOA signatures are reused across consecutive fills; ERC-1271 contracts are always re-checked live.
+    if (!(_sigCached && _order.maker.code.length == 0)) {
+      if (!SignatureChecker.isValidSignatureNowCalldata(_order.maker, _hash, _sig)) return (Refusal.BAD_SIGNATURE, 0);
+    }
+    _alreadyFilled = filled[_hash];
+    // `_gives` is compared before it is added, so `filled[_hash] <= _order.giveAmount` is invariant and the sum cannot
+    // overflow.
+    if (_gives > _order.giveAmount - _alreadyFilled) return (Refusal.OVERFILLED, 0);
+    if (_order.allOrNothing && _gives != _order.giveAmount) return (Refusal.NOT_WHOLE, 0);
     // The maker's limit, rounded against the counterparty. A 512-bit product, so no two amounts overflow it.
     if (_receives < Math.mulDiv(_gives, _order.takeAmount, _order.giveAmount, Math.Rounding.Ceil)) {
-      return Refusal.BELOW_LIMIT;
+      return (Refusal.BELOW_LIMIT, 0);
     }
   }
 
@@ -302,16 +358,17 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
     uint256 _amount
   ) internal view returns (bool _refused, bytes32 _reason) {
     address _token = _order.giveToken;
+    if (!ERC165Checker.supportsERC165(_token)) return (false, bytes32(0));
     bool _ok = true;
     if (_order.giveIs1155) {
-      if (ERC165Checker.supportsInterface(_token, type(IGated1155).interfaceId)) {
+      if (ERC165Checker.supportsERC165InterfaceUnchecked(_token, type(IGated1155).interfaceId)) {
         (_ok, _reason) = IGated1155(_token).canTransferWithReason(_order.maker, _to, _order.giveId, _amount);
-      } else if (ERC165Checker.supportsInterface(_token, type(IERC7943MultiToken).interfaceId)) {
+      } else if (ERC165Checker.supportsERC165InterfaceUnchecked(_token, type(IERC7943MultiToken).interfaceId)) {
         _ok = IERC7943MultiToken(_token).canTransfer(_order.maker, _to, _order.giveId, _amount);
       }
-    } else if (ERC165Checker.supportsInterface(_token, type(IPolicyGated).interfaceId)) {
+    } else if (ERC165Checker.supportsERC165InterfaceUnchecked(_token, type(IPolicyGated).interfaceId)) {
       (_ok, _reason) = IPolicyGated(_token).canTransferWithReason(_order.maker, _to, _amount);
-    } else if (ERC165Checker.supportsInterface(_token, type(IERC7943Fungible).interfaceId)) {
+    } else if (ERC165Checker.supportsERC165InterfaceUnchecked(_token, type(IERC7943Fungible).interfaceId)) {
       _ok = IERC7943Fungible(_token).canTransfer(_order.maker, _to, _amount);
     }
     _refused = !_ok;

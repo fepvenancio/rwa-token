@@ -81,8 +81,11 @@ contract SignedEntry is EIP712, ReentrancyGuardTransient, ISignedEntry {
   function cancelEntry(
     bytes32 _nonce
   ) external {
-    if (_nonceUsed(msg.sender, _nonce)) revert SignedEntry_NonceUsed();
-    _useNonce(msg.sender, _nonce);
+    uint256 _word = uint256(_nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_nonce) & 0xff);
+    uint256 _bits = _nonces[msg.sender][_word];
+    if (_bits & _mask != 0) revert SignedEntry_NonceUsed();
+    _nonces[msg.sender][_word] = _bits | _mask;
     emit EntryCancelled(msg.sender, _nonce);
   }
 
@@ -98,7 +101,7 @@ contract SignedEntry is EIP712, ReentrancyGuardTransient, ISignedEntry {
     address _investor,
     bytes32 _nonce
   ) external view returns (bool _used) {
-    _used = _nonceUsed(_investor, _nonce);
+    _used = _nonces[_investor][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
   }
 
   /// @inheritdoc ISignedEntry
@@ -120,11 +123,15 @@ contract SignedEntry is EIP712, ReentrancyGuardTransient, ISignedEntry {
   ) private returns (bytes32 _hash) {
     if (block.timestamp > _entry.deadline) revert SignedEntry_Expired();
     if (block.timestamp < _entry.validAfter) revert SignedEntry_NotYetValid();
-    if (_nonceUsed(_entry.investor, _entry.nonce)) revert SignedEntry_NonceUsed();
+    address _investor = _entry.investor;
+    uint256 _word = uint256(_entry.nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_entry.nonce) & 0xff);
+    uint256 _bits = _nonces[_investor][_word];
+    if (_bits & _mask != 0) revert SignedEntry_NonceUsed();
     if (_entry.asynchronous && _entry.minShares != 0) revert SignedEntry_MinimumOnARequest();
     _hash = entryHash(_entry);
-    if (!SignatureChecker.isValidSignatureNow(_entry.investor, _hash, _sig)) revert SignedEntry_BadSignature();
-    _useNonce(_entry.investor, _entry.nonce);
+    if (!SignatureChecker.isValidSignatureNowCalldata(_investor, _hash, _sig)) revert SignedEntry_BadSignature();
+    _nonces[_investor][_word] = _bits | _mask;
   }
 
   /**
@@ -155,29 +162,4 @@ contract SignedEntry is EIP712, ReentrancyGuardTransient, ISignedEntry {
   }
 
   // slither-disable-end reentrancy-events
-
-  /**
-   * @notice Marks an investor's nonce as used
-   * @param _investor The investor
-   * @param _nonce The nonce
-   */
-  function _useNonce(
-    address _investor,
-    bytes32 _nonce
-  ) private {
-    _nonces[_investor][uint256(_nonce) >> 8] |= 1 << (uint256(_nonce) & 0xff);
-  }
-
-  /**
-   * @notice Whether an investor's nonce was used or cancelled
-   * @param _investor The investor
-   * @param _nonce The nonce
-   * @return _used True if used
-   */
-  function _nonceUsed(
-    address _investor,
-    bytes32 _nonce
-  ) private view returns (bool _used) {
-    _used = _nonces[_investor][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
-  }
 }
