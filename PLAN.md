@@ -5418,6 +5418,15 @@ Each follows the same steps:
 2. `Gated4626Vault` has 340 bytes left in the trial's build. `ContractSizes.t.sol` passed, and the Hardhat build's figure is the one that counts and is not measured yet.
 3. A fix carried by hand can drift. After each pull request, `git diff main paris -- contracts` must show the standing differences, P1 and P2, and nothing else.
 
+**Review of this plan (2026-11-29).** P1 and P2 answered as proposed. Four points added:
+
+1. Creation code as well as runtime. `Gated4626Vault` carries `Gated4626Management` in its creation code, and both grow without `PUSH0` and `MCOPY`. In the trial's build it was 45,660 bytes of EIP-3860's 49,152, and `Gated7540Vault` 43,874; `ContractSizes.t.sol` already asserts both. The 340 bytes of runtime margin leave little room for a later fix on this line, which is stated and not solved here.
+2. `SignedEntry` will cost more here than before the port: the storage guard writes a slot twice on every call, and P2 gives up the calldata saving. That is the price of the guard without transient storage. The benchmark gives the figure; none is claimed before it.
+3. The first pull request starts now. The second waits until #93 is merged into `main`, so that the last check compares against the commit that landed.
+4. The four gates the trial skipped (the Node tests, Halmos, `validate:upgrades`, `verify:reproducible`) run on both pull requests, as step 4 says.
+
+No tag until both are merged; whether to tag before the lien agent's deployment part and the pages is the owner's to say then.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5447,4 +5456,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 18. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
 19. Mythril, run once on this line (2026-11-26): 161 findings read, none a defect; recorded in `SECURITY.md` §4, not a gate. Open: nothing.
 20. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
-21. Porting the lien agent and the review and gas pass (2026-11-29): a plan and a trial, nothing built. Open: whether `SignedEntry` takes the storage guard and the five signature checks stay in the memory form (P1, P2), and whether to tag after.
+21. Porting the lien agent and the review and gas pass (2026-11-29): a plan and a trial, nothing built. P1 and P2 answered as proposed. Open: when to tag.
