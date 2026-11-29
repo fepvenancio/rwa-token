@@ -87,11 +87,9 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   function settle(
     Fill[] calldata _fills
   ) external nonReentrant onlyRole(OPERATOR_ROLE) whenNotPaused {
-    bytes32 _prevFirst = bytes32(0);
-    bytes32 _prevSecond = bytes32(0);
     uint256 _count = _fills.length;
     for (uint256 _i; _i < _count;) {
-      (_prevFirst, _prevSecond) = _settle(_i, _prevFirst, _prevSecond, _fills[_i]);
+      _settle(_i, _fills[_i]);
       unchecked {
         ++_i;
       }
@@ -115,8 +113,7 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   function canFill(
     Fill calldata _fill
   ) external view returns (Refusal _refusal, bool _secondOrder, bytes32 _tokenReason) {
-    (_refusal, _secondOrder,,) =
-      _refuses(bytes32(0), bytes32(0), orderHash(_fill.first), orderHash(_fill.second), _fill);
+    (_refusal, _secondOrder,,) = _refuses(orderHash(_fill.first), orderHash(_fill.second), _fill);
     if (_refusal != Refusal.NONE) return (_refusal, _secondOrder, bytes32(0));
 
     bool _refused;
@@ -176,22 +173,16 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
   /**
    * @notice Settles one fill: the checks, what both orders have filled, the two legs, the two events
    * @param _index The fill's place in the batch, for the errors
-   * @param _prevFirst Order hash verified for the previous fill's first order, or zero
-   * @param _prevSecond Order hash verified for the previous fill's second order, or zero
    * @param _fill The fill
-   * @return _firstHash The first order's hash
-   * @return _secondHash The second order's hash
    */
   function _settle(
     uint256 _index,
-    bytes32 _prevFirst,
-    bytes32 _prevSecond,
     Fill calldata _fill
-  ) internal returns (bytes32 _firstHash, bytes32 _secondHash) {
-    _firstHash = orderHash(_fill.first);
-    _secondHash = orderHash(_fill.second);
+  ) internal {
+    bytes32 _firstHash = orderHash(_fill.first);
+    bytes32 _secondHash = orderHash(_fill.second);
     (Refusal _refusal, bool _secondOrder, uint256 _firstFilled, uint256 _secondFilled) =
-      _refuses(_prevFirst, _prevSecond, _firstHash, _secondHash, _fill);
+      _refuses(_firstHash, _secondHash, _fill);
     if (_refusal != Refusal.NONE) revert OrderSettlement_FillRefused(_index, _refusal, _secondOrder);
 
     // Recorded before either token is called, and the entry point is guarded: a token that calls back cannot fill an
@@ -254,8 +245,6 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
 
   /**
    * @notice The first of the contract's own checks a fill fails, along with both orders' loaded filled amounts
-   * @param _prevFirst Order hash verified in the preceding fill's first leg, or zero
-   * @param _prevSecond Order hash verified in the preceding fill's second leg, or zero
    * @param _firstHash The first order's hash
    * @param _secondHash The second order's hash
    * @param _fill The fill
@@ -265,8 +254,6 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
    * @return _secondFilled What the second order had filled before this fill
    */
   function _refuses(
-    bytes32 _prevFirst,
-    bytes32 _prevSecond,
     bytes32 _firstHash,
     bytes32 _secondHash,
     Fill calldata _fill
@@ -279,33 +266,18 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
     if (_fill.first.maker == _fill.second.maker) return (Refusal.SELF_FILL, false, 0, 0);
     if (!_cross(_fill.first, _fill.second)) return (Refusal.DO_NOT_CROSS, false, 0, 0);
 
-    (_refusal, _firstFilled) = _state(
-      _fill.second.maker,
-      _firstHash != bytes32(0) && (_firstHash == _prevFirst || _firstHash == _prevSecond),
-      _fill.first,
-      _firstHash,
-      _fill.firstSig,
-      _fill.firstGives,
-      _fill.secondGives
-    );
+    (_refusal, _firstFilled) =
+      _state(_fill.second.maker, _fill.first, _firstHash, _fill.firstSig, _fill.firstGives, _fill.secondGives);
     if (_refusal != Refusal.NONE) return (_refusal, false, 0, 0);
 
-    (_refusal, _secondFilled) = _state(
-      _fill.first.maker,
-      _secondHash != bytes32(0) && (_secondHash == _prevFirst || _secondHash == _prevSecond),
-      _fill.second,
-      _secondHash,
-      _fill.secondSig,
-      _fill.secondGives,
-      _fill.firstGives
-    );
+    (_refusal, _secondFilled) =
+      _state(_fill.first.maker, _fill.second, _secondHash, _fill.secondSig, _fill.secondGives, _fill.firstGives);
     _secondOrder = _refusal != Refusal.NONE;
   }
 
   /**
    * @notice What an order's own state and terms say about a fill of it
    * @param _counterparty The other maker
-   * @param _sigCached True when `_hash` was already verified in the immediately preceding fill of the same batch
    * @param _order The order
    * @param _hash Its hash
    * @param _sig Its maker's signature
@@ -316,7 +288,6 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
    */
   function _state(
     address _counterparty,
-    bool _sigCached,
     Order calldata _order,
     bytes32 _hash,
     bytes calldata _sig,
@@ -327,10 +298,7 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
     if (block.timestamp < _order.validAfter) return (Refusal.NOT_YET_VALID, 0);
     if (_isCancelled(_order.maker, _order.nonce)) return (Refusal.CANCELLED, 0);
     if (_order.taker != address(0) && _order.taker != _counterparty) return (Refusal.WRONG_TAKER, 0);
-    // Only EOA signatures are reused across consecutive fills; ERC-1271 contracts are always re-checked live.
-    if (!(_sigCached && _order.maker.code.length == 0)) {
-      if (!SignatureChecker.isValidSignatureNowCalldata(_order.maker, _hash, _sig)) return (Refusal.BAD_SIGNATURE, 0);
-    }
+    if (!SignatureChecker.isValidSignatureNowCalldata(_order.maker, _hash, _sig)) return (Refusal.BAD_SIGNATURE, 0);
     _alreadyFilled = filled[_hash];
     // `_gives` is compared before it is added, so `filled[_hash] <= _order.giveAmount` is invariant and the sum cannot
     // overflow.

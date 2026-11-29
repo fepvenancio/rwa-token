@@ -205,8 +205,7 @@ Further limits recorded during review:
 - **`claimBatch` pays what it can and says what it could not.** Anyone may submit many holders' lines at once. A holder
   already paid, one the token says may not receive, and one the asset refuses, as a gated cash token refuses an account it
   does not accept, are passed over with an event and the last two stay unclaimed; a wrong proof or a line above the
-  funding reverts the batch. Under a reentrancy guard, the payment is tried and the claim is recorded only when it
-  succeeds. An asset that
+  funding reverts the batch. The payment is tried, and taken back in the books if the asset refuses it. An asset that
   burns all the gas it is given still fails the whole transaction, and the asset is whatever the maker and the checker
   agreed on. Pinned by `Distributor.t.sol::Distributor_ClaimBatch`.
 - **`OrderSettlement` moves tokens under allowances, bounded by signed orders.** A maker that trades through it gives it
@@ -323,6 +322,18 @@ Further limits recorded during review:
   ERC-7540 requires.
 - **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. `ERC20CallValidator.MAX_PER_CALL` bounds one call and is no rate limit: `execute` takes a batch, so one transaction can make any number of transfers of that amount to the validator's one address, and so can many transactions. The money can only go to that address, which the timelock chose. A custodian that does not return money is an off-chain risk no contract covers.
 - **A management fee on a 4626 needs an asset with at least six decimals,** and the post-deploy check refuses one with fewer. On a chain with no gas price the counting described below costs nothing.
+- **A performance fee is charged in whole units of the asset, and what a count rounds off is not charged later.** The
+  mark moves to the price at every count that finds a gain, also when the fee on it rounds to nothing. On a vault
+  small enough, counted often enough, the performance fee is less than one count would take, down to none: 1,000 shares
+  of a 6-decimal asset gaining one raw unit per count pay nothing. Leaving the mark where it was would charge the gain
+  to whoever holds the shares when it adds up, an investor who came after it included, which is the worse fault.
+  Pinned by `FeeModel.t.sol::test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`, beside the test of the fault it avoids.
+- **A deposit into a 4626 with no shares writes off the fees owed that its portfolio no longer holds.** With no shares
+  the portfolio holds the fee recipient's money and nobody else's, so a loss there is the recipient's, and left owed it
+  would come out of the next deposit. Only a deposit writes it off (`FeesWrittenOff`); a count or a collection does
+  not, so a value that comes back first still pays. The reading is the portfolio's value at that moment: a recipient
+  that leaves fees uncollected in an adapter of an emptied vault bears a fall there that a depositor arrives during, a
+  temporary one included. The recipient avoids it by collecting when a vault empties.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is

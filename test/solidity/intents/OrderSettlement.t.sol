@@ -697,6 +697,35 @@ contract OrderSettlement_Batch is OrderSettlementTest {
     assertEq(_security.balanceOf(_investor), 0);
   }
 
+  /// @dev Every fill is verified on its own signature, also when the fill before it used the same order
+  function test_ARepeatedOrderNeedsItsSignatureInEveryFillAndCanFillAgrees() external {
+    IOrderSettlement.Order memory _s = _sell(10);
+    IOrderSettlement.Order memory _b = _buy(10);
+    IOrderSettlement.Fill[] memory _fills = new IOrderSettlement.Fill[](2);
+    _fills[0] = _fill(_s, _b, 4 * _UNIT, 4 * _PRICE);
+    _fills[1] = _fill(_s, _b, 6 * _UNIT, 6 * _PRICE);
+
+    _fills[1].firstSig = hex'deadbeef';
+    (IOrderSettlement.Refusal _seen, bool _second,) = _venue.canFill(_fills[1]);
+    assertEq(uint256(_seen), uint256(IOrderSettlement.Refusal.BAD_SIGNATURE), 'canFill, first order');
+    assertFalse(_second);
+    vm.expectRevert(_refused(1, IOrderSettlement.Refusal.BAD_SIGNATURE, false));
+    vm.prank(_relayer);
+    _venue.settle(_fills);
+
+    _fills[1] = _fill(_s, _b, 6 * _UNIT, 6 * _PRICE);
+    _fills[1].secondSig = '';
+    (_seen, _second,) = _venue.canFill(_fills[1]);
+    assertEq(uint256(_seen), uint256(IOrderSettlement.Refusal.BAD_SIGNATURE), 'canFill, second order');
+    assertTrue(_second);
+    vm.expectRevert(_refused(1, IOrderSettlement.Refusal.BAD_SIGNATURE, true));
+    vm.prank(_relayer);
+    _venue.settle(_fills);
+
+    assertEq(_venue.filled(_venue.orderHash(_s)), 0);
+    assertEq(_security.balanceOf(_investor), 0);
+  }
+
   function test_AnEmptyBatchDoesNothing() external {
     vm.prank(_relayer);
     _venue.settle(new IOrderSettlement.Fill[](0));

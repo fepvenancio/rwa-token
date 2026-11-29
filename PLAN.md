@@ -5385,6 +5385,46 @@ Not taken from the review: refusing a pledge to oneself, which a second address 
 
 **Gates.** `npx hardhat test`: 2483 passing (2249 solidity, 234 nodejs). Solhint, `forge fmt` and `tsc` clean. Slither: 0 results. The reproducible build agrees (39 contracts). The new error moves no interface id. Not run: Halmos and the upgrade validation, which nothing here touches.
 
+### A review of every contract, a gas pass, and the audit of both (2026-11-29)
+
+An outside review of all the shipped contracts made math, logic and gas points. A first pass fixed some and optimised three slices: the transfer path, the vaults with the desk and the portfolio, and settlement with distribution and the liens. That pass was then audited line by line, and what the audit found is fixed here. No plan was written before the pass; this section is the record.
+
+**What the gas pass changed, with no change of behaviour intended.**
+
+- `ComplianceHook` keeps a token's count, after mask and first rule in one storage word, and the other fifteen rules in a fixed array. `FundHoldersRule.check` tests the cap before it asks the fund who the receiver is counted with. The tokens read a balance and a frozen amount once for each movement. `CredentialRegistry` reads one word for each party. Signatures are checked from calldata.
+- A 4626 prices its portfolio once for a deposit or a withdrawal, where it priced it five times: `_countAndCheck` reads, `_recordAccrual` writes, and `deposit`, `mint`, `withdraw` and `redeem` convert on that one count through `_toShares` and `_toAssets`, which are OpenZeppelin's two conversions on figures already read.
+- A 7540 skips the reads of fields that are zero on a deposit's roll and on a full fill. `NavDesk` keeps its settings and clocks in six slots where it had thirteen, behind the same `uint256` getters. `Portfolio` packs two flags.
+- `Distributor` packs a distribution's asset, expiry and approval in one word and hashes a leaf in scratch space. The order settlement, the signed entry and the signed exit read a nonce's word once.
+
+**Fixes taken from the review.** Inside a soft hurdle's catch-up the fee model rounds what it carries as paid up, so a second count does not charge the remainder again. `OrderSettlement` reads an ERC-20's answer as a word, so an answer that is neither zero nor one is a typed refusal. The two call validators read an address as a word, so dirty upper bits are a refusal and not a revert in the decoder. `SignedEntry`'s two entry points hold a reentrancy guard. `GovernanceTimelock` answers ERC-165 for its own interface. A `GuardedAccount` or an `ERC4626Adapter` whose shared risk id is its own id names it once.
+
+**What the audit found in the pass, and what was done.**
+
+1. **`OrderSettlement.settle` accepted a fill with any signature bytes** when the fill before it in the batch used the same order, because a cache of the last verified hash did not cover the signature. `canFill` refused the same fill, so the pre-flight and the write disagreed. Nothing could be forged, since the order had been verified one fill earlier. The cache is removed: every fill is verified on its own signature.
+2. **`Distributor.claimBatch` paid before it recorded,** under a new guard: `hasClaimed` was written after the payment and the claimed total after the loop, so an asset called during a payment read books that were behind, and a holder could no longer claim another distribution from inside its payment. It records before it pays again, as before the pass and as `claim` does, takes the record back if the asset refuses, and has no guard. The packing and the leaf hash stay.
+3. **The write-off of fees on an emptied 4626 ran on every count, with no event.** A 4626 with no shares whose portfolio holds less than the fees owed made the next depositor pay the difference; the pass wrote the difference off inside every accrual, so anyone could make a temporary fall permanent with `accrue()`. Now only a deposit writes it off, in `_writeOffLostFees`, and it emits `FeesWrittenOff(owed, backed)`, a new event on `IGated4626Vault` that moves no id. It also no longer needs a fee model to be plugged. What remains is stated in `SECURITY.md`: the reading is the value at that moment.
+4. **`Gated4626Adapter` answered "deals" without reading the master's value** when the master had nothing counted or dust for supply. A value that cannot be read is no answer, as its NatSpec says. All four reads are made again before any is used.
+5. **`ComplianceHook.setRules` no longer asked the caller for its policy** when the new list added no rule, so an address that is no token could set an empty list for itself and emit `RuleSetChanged`. The policy is asked first again.
+6. **The 4626 wrote the two share conversions out seven times.** They are `_toShares` and `_toAssets` now, which also returned 148 bytes.
+
+**Looked at and left.**
+
+- **The fee that rounds to nothing (the review's 1.1).** The review proposed leaving the mark when a count's performance fee rounds to zero, so that small gains add up and are charged. It was tried, and `test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice` failed: that test pins the opposite on purpose, because a mark left below the price charges the gain to whoever holds the shares when it adds up, which on a dust position is the next investor's principal. So the behaviour stays, and what it costs is stated as a limit in `SECURITY.md` and pinned by `test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`: a count charges whole units of the asset and what it rounds off is not charged later.
+- **A fund's count after a class dropped its rule.** `FundHoldersRule.onInstall` lets a class with no supply take the rule back. If the class had holders when it dropped the rule and they left while it was dropped, the fund still counts them: shown with two holders counted and nobody holding. It is one face of a wider fact, that a class that drops the rule leaves the fund's count wrong for everyone who then leaves it. Not fixed here: every sound fix changes `IFund` or makes a dropped rule final, and that is the owner's choice. The options: (a) `Fund.prune(token, account)`, open to anyone like `rekey`, which takes an account out of a class's count when it holds none of it; (b) `onInstall` refuses a registered class that is not continuing from a list with the rule, so a registered class that drops the rule can never take it back; (c) both.
+- **`NavDesk` settings above 64 bits** now revert in the cast where "never" was accepted for a period or a report's age. No profile uses one.
+- **`ComplianceHook.onInstall` validates the whole list before it tells any rule,** so the error for a list with two faults can differ from before. Both orders meet §6.
+- **`EncumbranceRule.check` reads one word of `data`** and so answers for 32 to 63 bytes where it reverted. The templates send 64 or more.
+
+**For the port to `paris`.** `SignedEntry`'s guard must be the storage one, and `SignatureChecker.isValidSignatureNowCalldata` does not exist in the library pinned there, so the signature checks keep their memory form on that line. `Distributor` needs neither now.
+
+**How to land it.** As one pull request into `main` after the lien agent's, by squash. Splitting the fixes from the gas work was considered and dropped: the fixes were written on the optimised code, the write-off inside the single count and the answer check inside the reworked settlement, so a fixes-only branch would mean writing them a second time against code that is about to be replaced.
+
+@@TESTS@@
+
+@@BENCH@@
+
+@@GATES@@
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5413,3 +5453,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
 18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
 19. A lien on tokens that stay with the holder (2026-11-29): `LienAgent` and `EncumbranceRule`, the row's design (a) beside the escrow. Open: whether the vaults' `maxRedeem` should know a lien (cost 3), and the steps listed as not in this one. The profile check must refuse `ExecutedOnlyRule` beside `EncumbranceRule`.
+20. A fund's count after a class dropped its rule (2026-11-29): `Fund.prune`, a dropped rule made final, or both. The owner's choice; `IFund` is frozen.

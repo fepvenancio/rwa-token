@@ -263,8 +263,8 @@ contract ComplianceHook is ERC165, IComplianceHook {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _oldCount = _set.count;
     uint256 _length = _newRules.length;
-    bool _policyLoaded = false;
-    address _current = address(0);
+    // Asked whether or not a rule is new: a caller that cannot name its policy is no token, and sets no list.
+    address _current = IERC8473(_token).policy();
     // At most MAX_RULES (16) iterations of each loop; a rule that refuses must revert the change (fail closed).
     // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
     for (uint256 _i; _i < _length;) {
@@ -276,13 +276,7 @@ contract ComplianceHook is ERC165, IComplianceHook {
           ++_old;
         }
       }
-      if (!_held) {
-        if (!_policyLoaded) {
-          _current = IERC8473(_token).policy();
-          _policyLoaded = true;
-        }
-        _rule.onInstall(_token, _current);
-      }
+      if (!_held) _rule.onInstall(_token, _current);
       unchecked {
         ++_i;
       }

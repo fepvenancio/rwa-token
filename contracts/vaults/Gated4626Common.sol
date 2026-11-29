@@ -119,14 +119,6 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
       emit IGated4626Vault.Accrued(_counted, 0);
       return;
     }
-    // An emptied vault cannot carry unbacked unpaid fees forward onto the next depositor's principal.
-    if (_supply < _VIRTUAL_SHARES) {
-      uint256 _owed = $.feesOwed;
-      if (_owed != 0) {
-        uint256 _priced = _pricedValue(IPortfolio($.portfolio));
-        if (_owed > _priced) $.feesOwed = _priced;
-      }
-    }
     (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) = _quoteFee($, _feeModel, _counted, _supply);
     $.last = _counted - _fee;
     $.lastAt = uint64(block.timestamp);

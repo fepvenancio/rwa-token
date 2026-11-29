@@ -4,7 +4,6 @@ pragma solidity ^0.8.28;
 import {IAccessControl} from '@openzeppelin/contracts/access/IAccessControl.sol';
 import {IERC20} from '@openzeppelin/contracts/token/ERC20/IERC20.sol';
 import {SafeERC20} from '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';
-import {ReentrancyGuardTransient} from '@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol';
 import {MerkleProof} from '@openzeppelin/contracts/utils/cryptography/MerkleProof.sol';
 
 import {IDistributor} from 'interfaces/IDistributor.sol';
@@ -13,9 +12,11 @@ import {IERC7943Fungible} from 'interfaces/IERC7943Fungible.sol';
 /**
  * @title Distributor
  * @notice Pays a funded distribution to a token's holders, as specified in `IDistributor`
- * @dev Immutable, one per token
+ * @dev Immutable, one per token. It has no reentrancy guard and needs none: every function writes its books before it
+ *      calls the asset, so an asset that calls back finds a claim already recorded, and a holder can claim another
+ *      distribution from inside its payment
  */
-contract Distributor is IDistributor, ReentrancyGuardTransient {
+contract Distributor is IDistributor {
   using SafeERC20 for IERC20;
 
   /**
@@ -41,17 +42,17 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
   }
 
   /**
-   * @notice Cached distribution fields held in memory across a batch claim
+   * @notice What a batch reads once for all its rows: the fields of a distribution that never change once approved
    * @param id The distribution id
    * @param root The Merkle root
    * @param asset What it pays
-   * @param remaining What is left of the funding
+   * @param total What it pays in all
    */
-  struct BatchState {
+  struct Batch {
     uint256 id;
     bytes32 root;
     IERC20 asset;
-    uint256 remaining;
+    uint256 total;
   }
 
   /// @inheritdoc IDistributor
@@ -110,7 +111,7 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
   /// @inheritdoc IDistributor
   function approve(
     uint256 _id
-  ) external nonReentrant {
+  ) external {
     _onlyRole(CHECKER_ROLE);
     StoredDistribution storage _d = _distributions[_id];
     if (_d.root == bytes32(0)) revert Distributor_NotApproved();
@@ -130,7 +131,7 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
     address _holder,
     uint256 _amount,
     bytes32[] calldata _proof
-  ) external nonReentrant {
+  ) external {
     StoredDistribution storage _d = _distributions[_id];
     if (!_d.approved) revert Distributor_NotApproved();
     if (block.timestamp > _d.expiry) revert Distributor_Expired();
@@ -156,18 +157,17 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
     address[] calldata _holders,
     uint256[] calldata _amounts,
     bytes32[][] calldata _proofs
-  ) external nonReentrant returns (uint256 _paid) {
+  ) external returns (uint256 _paid) {
     uint256 _rows = _holders.length;
     if (_amounts.length != _rows || _proofs.length != _rows) revert Distributor_InvalidValue();
     StoredDistribution storage _d = _distributions[_id];
     if (!_d.approved) revert Distributor_NotApproved();
     if (block.timestamp > _d.expiry) revert Distributor_Expired();
-    uint256 _total = _d.total;
-    BatchState memory _state = BatchState({id: _id, root: _d.root, asset: _d.asset, remaining: _total - _d.claimed});
+    Batch memory _batch = Batch({id: _id, root: _d.root, asset: _d.asset, total: _d.total});
     // One row cannot stop the others: a holder already paid, one the token refuses and one the asset refuses are
     // passed over. The caller's own errors, a bad proof or a row above the funding, revert the batch.
     for (uint256 _i; _i < _rows;) {
-      if (_claimRow(_state, _holders[_i], _amounts[_i], _proofs[_i])) {
+      if (_claimRow(_d, _batch, _holders[_i], _amounts[_i], _proofs[_i])) {
         unchecked {
           ++_paid;
         }
@@ -176,13 +176,12 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
         ++_i;
       }
     }
-    if (_paid != 0) _d.claimed = _total - _state.remaining;
   }
 
   /// @inheritdoc IDistributor
   function sweep(
     uint256 _id
-  ) external nonReentrant {
+  ) external {
     StoredDistribution storage _d = _distributions[_id];
     if (!_d.approved) revert Distributor_NotApproved();
     if (block.timestamp <= _d.expiry) revert Distributor_NotExpired();
@@ -215,20 +214,23 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
 
   /**
    * @notice Pays one row of a batch, or passes it over
-   * @param _state Cached distribution state for the batch
+   * @param _d The distribution, whose claimed total is read and written for every row: a claim made from inside an
+   *        earlier row's payment has moved it
+   * @param _batch What the batch read once
    * @param _holder The holder
    * @param _amount Its share
    * @param _proof The Merkle proof
    * @return _paid True if the holder was paid
    */
   function _claimRow(
-    BatchState memory _state,
+    StoredDistribution storage _d,
+    Batch memory _batch,
     address _holder,
     uint256 _amount,
     bytes32[] calldata _proof
   ) internal returns (bool _paid) {
-    if (!MerkleProof.verifyCalldata(_proof, _state.root, _leafHash(_holder, _amount))) revert Distributor_BadProof();
-    uint256 _id = _state.id;
+    if (!MerkleProof.verifyCalldata(_proof, _batch.root, _leafHash(_holder, _amount))) revert Distributor_BadProof();
+    uint256 _id = _batch.id;
     if (hasClaimed[_id][_holder]) {
       emit DistributionClaimSkipped(_id, _holder, ClaimSkip.ALREADY_CLAIMED);
       return false;
@@ -237,17 +239,23 @@ contract Distributor is IDistributor, ReentrancyGuardTransient {
       emit DistributionClaimSkipped(_id, _holder, ClaimSkip.MAY_NOT_RECEIVE);
       return false;
     }
-    uint256 _remaining = _state.remaining;
-    if (_amount > _remaining) revert Distributor_OverFunding();
+    uint256 _claimed = _d.claimed;
+    if (_amount > _batch.total - _claimed) revert Distributor_OverFunding();
 
-    _paid = _state.asset.trySafeTransfer(_holder, _amount);
+    // Recorded before the payment, and taken back if the asset refuses it: a refused payment reverted inside the
+    // asset, so nothing it did there stands.
+    hasClaimed[_id][_holder] = true;
+    unchecked {
+      _d.claimed = _claimed + _amount;
+    }
+    _paid = _batch.asset.trySafeTransfer(_holder, _amount);
     if (_paid) {
-      hasClaimed[_id][_holder] = true;
-      unchecked {
-        _state.remaining = _remaining - _amount;
-      }
       emit DistributionClaimed(_id, _holder, _amount);
     } else {
+      hasClaimed[_id][_holder] = false;
+      unchecked {
+        _d.claimed = _claimed;
+      }
       emit DistributionClaimSkipped(_id, _holder, ClaimSkip.PAYMENT_FAILED);
     }
   }

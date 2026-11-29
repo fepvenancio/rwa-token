@@ -1664,27 +1664,65 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertEq(_vault.feesOwed(), 0);
   }
 
-  /// @dev An emptied vault whose unpaid fees exceed what remains in the portfolio writes down the unbacked fee deficit
-  ///      so the vault stays open and the next depositor's principal is never swept into old fees
-  function test_ResidualFeesOwedAboveValueIsWrittenDownOnEmptyVault() external {
+  /// @dev An emptied vault whose unpaid fees are more than its portfolio still holds: all of the fees owed, lost
+  function _emptiedWithFeesLost() internal returns (uint256 _owed) {
     _charge();
     vm.warp(block.timestamp + _YEAR);
     _vault.accrue();
-    assertGt(_vault.feesOwed(), 0);
+    _owed = _vault.feesOwed();
+    assertGt(_owed, 0);
     vm.prank(_alice);
     _vault.redeem(_shares, _alice, _alice);
     assertEq(_vault.totalSupply(), 0);
-    // Simulate a portfolio loss leaving less than the unpaid fees.
     uint256 _idle = _asset.balanceOf(address(_portfolio));
     _allocate(_idle);
     _target.lose(_idle);
     assertEq(_portfolio.pricedValue(), 0);
+  }
+
+  /// @dev The next investor does not pay the fees a loss took: its deposit writes them off, and says so
+  function test_ADepositIntoAnEmptiedVaultWritesOffTheFeesItsPortfolioNoLongerHolds() external {
+    uint256 _owed = _emptiedWithFeesLost();
     assertGt(_vault.maxDeposit(_bob), 0);
 
+    vm.expectEmit(address(_vault));
+    emit IGated4626Vault.FeesWrittenOff(_owed, 0);
     _deposit(_bob, _IN);
     assertEq(_vault.feesOwed(), 0);
     _vault.collectFees();
     assertEq(_asset.balanceOf(_recipient), 0);
+    assertEq(_vault.totalAssets(), _IN);
+  }
+
+  /// @dev Only a deposit writes fees off. A count or a collection on the emptied vault leaves them owed, so a value
+  ///      that comes back still pays them
+  function test_ACountOnAnEmptiedVaultWritesNoFeesOff() external {
+    uint256 _owed = _emptiedWithFeesLost();
+    _vault.accrue();
+    _vault.collectFees();
+    assertEq(_vault.feesOwed(), _owed);
+
+    _asset.mint(address(_portfolio), _owed);
+    _vault.collectFees();
+    assertEq(_asset.balanceOf(_recipient), _owed);
+    assertEq(_vault.feesOwed(), 0);
+  }
+
+  /// @dev Fees the portfolio still holds are not written off, and a deposit does not pay them
+  function test_ADepositIntoAnEmptiedVaultLeavesTheFeesItsPortfolioHolds() external {
+    _charge();
+    vm.warp(block.timestamp + _YEAR);
+    _vault.accrue();
+    uint256 _owed = _vault.feesOwed();
+    vm.prank(_alice);
+    _vault.redeem(_shares, _alice, _alice);
+    assertEq(_portfolio.pricedValue(), _owed);
+
+    _deposit(_bob, _IN);
+    assertEq(_vault.feesOwed(), _owed);
+    assertEq(_vault.totalAssets(), _IN);
+    _vault.collectFees();
+    assertEq(_asset.balanceOf(_recipient), _owed);
     assertEq(_vault.totalAssets(), _IN);
   }
 }

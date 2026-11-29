@@ -65,19 +65,13 @@ contract Gated4626Adapter is ERC4626Adapter {
     (_ok, _answer) = _ask(_portfolio, abi.encodeCall(IPortfolio.priceFresh, ()));
     if (!_ok || _answer == 0) return false;
 
-    (_ok, _answer) = _ask(_target, abi.encodeCall(IGated4626Vault.lastCounted, ()));
-    if (!_ok) return false;
-    if (_answer == 0) return true;
-    (_ok, _answer) = _ask(_target, abi.encodeCall(IERC20.totalSupply, ()));
-    if (!_ok) return false;
-    if (_answer < _VIRTUAL_SHARES) return true;
-    uint256 _owed;
-    (_ok, _owed) = _ask(_target, abi.encodeCall(IGated4626Vault.feesOwed, ()));
-    if (!_ok) return false;
-    uint256 _priced;
-    (_ok, _priced) = _ask(_portfolio, abi.encodeCall(IPortfolio.pricedValue, ()));
-    if (!_ok) return false;
+    // All four are read before any is used: one that cannot be read is no answer, whatever the others say.
+    (bool _okLast, uint256 _last) = _ask(_target, abi.encodeCall(IGated4626Vault.lastCounted, ()));
+    (bool _okSupply, uint256 _supply) = _ask(_target, abi.encodeCall(IERC20.totalSupply, ()));
+    (bool _okOwed, uint256 _owed) = _ask(_target, abi.encodeCall(IGated4626Vault.feesOwed, ()));
+    (bool _okPriced, uint256 _priced) = _ask(_portfolio, abi.encodeCall(IPortfolio.pricedValue, ()));
+    if (!_okLast || !_okSupply || !_okOwed || !_okPriced) return false;
     // The vault's own rule for a read of nothing, which it does not write down and does not deal through.
-    _deals = _priced > _owed;
+    _deals = !(_last != 0 && _supply >= _VIRTUAL_SHARES && _priced <= _owed);
   }
 }
