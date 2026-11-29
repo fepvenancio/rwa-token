@@ -5370,6 +5370,54 @@ The owner asked for the docs to be checked for accuracy. Every page, `README.md`
 
 **Not checked.** Gas figures, what each named test asserts beyond its existence and title, the dated Aderyn and mutation records, statements about outside standards and tokens, and `CLAUDE.md` beyond the names and paths it cites.
 
+### Porting the lien agent and the review and gas pass from `main` (proposed 2026-11-29, nothing built)
+
+Two changes are on `main` and not here: `LienAgent` with `EncumbranceRule` (#92), and the review fixes with the gas pass over the transfer path, the vaults and settlement (#93). This is how they come to `paris`. It is a plan and a trial, and nothing in this section is built on this line.
+
+**What was tried.** On a throwaway tree cut from this line, the diff of #92 and then the diff of #93 were applied with a three-way merge.
+
+1. Every contract and test file applied without a conflict, the nine files that already differ between the lines included. Only `PLAN.md` and `SECURITY.md` conflicted.
+2. The result did not compile for Paris, at six places in five files, P1 and P2 below.
+3. With the Paris forms of P1 and P2 written in, all 181 files compiled for `paris`, `npx hardhat test solidity` reported 2,279 passing, `npm run slither` reported 0 results and solhint was clean. `forge fmt --check` flagged `IntentSettledUpgradeable.sol`, where the shorter function name lets a line be joined.
+4. Not run on the trial: the Node tests, Halmos, the upgrade validation, the reproducible build and the benchmark. #92 alone was not built on this line, only both together.
+
+**Where the code differs.**
+
+| | On `main` | On `paris` | Why |
+| --- | --- | --- | --- |
+| P1 | `SignedEntry` inherits `ReentrancyGuardTransient` | `ReentrancyGuard`, the storage form, as `DvPExecutor`, `OrderSettlement`, `Portfolio` and `LienVault` have here | Rule 9: no transient storage. The contract is immutable, so its one storage slot touches no layout |
+| P2 | `SignatureChecker.isValidSignatureNowCalldata` in `IntentSettledUpgradeable` (twice), `CredentialRegistry`, `OrderSettlement`, `SignedEntry` and `SignedExit` | `isValidSignatureNow`, the memory form this line has today | OpenZeppelin 5.3.0 has no calldata form, and rule 10 says not to write our own |
+| P3 | `Distributor` uses `MerkleProof.verifyCalldata` and `SafeERC20.trySafeTransfer`, and has no guard | The same | Both are in 5.3.0, and `claimBatch` records before it pays, so nothing here needs transient storage |
+| P4 | The benchmark table and `Gated4626Vault` at 23,342 bytes | Measured again here | P1 and P2 cost gas on every signed path. In the trial's `forge` build the vault was 24,236 bytes, 340 under the limit |
+| P5 | `SECURITY.md`: the Slither table, the byte sizes | Written for this line | The two lines accept different findings. The trial needed no new one |
+
+Nine files the port touches already differ between the lines: `PolicyGatedCoreUpgradeable`, `LienVault`, `GovernanceTimelock`, `OrderSettlement`, `ERC4626Adapter`, `GuardedAccount`, `Portfolio`, `Gated4626Vault` and `Gated7540Vault`. The standing differences are the guard's form, `GovernanceTimelock` keeping its own delay, `ERC4626Adapter` reading its answer in assembly, `TokenProxy`, and analyser comments. The port's hunks in those files sit apart from them, which is why they merged; each is still read by hand against `main` before it is committed, because a clean merge shows the lines did not overlap and nothing more.
+
+Nothing else differs. The port changes no `package.json`, lock file, compiler setting, Ignition module, script but two lines of `verify-reproducible.ts`, or CI file. The interface changes are the ones the owner allowed on `main`: `IEncumbranceRule` and `ILienAgent` are new, `Reasons.ENCUMBERED` is appended, `IGated4626Vault` gains the event `FeesWrittenOff`, and `IFundHoldersRule` changes NatSpec only. No existing id moves, and `InterfaceFreeze.t.sol` comes with them.
+
+**Order.** Two pull requests into `paris`, squashed, in the order they landed on `main`.
+
+1. **The lien agent.** The diff of #92's squash commit, applied three-way. No Paris form is expected: the agent has no guard and checks no signature. Then `SECURITY.md`, `CLAUDE.md` and this file in this line's words.
+2. **The fixes and the gas pass.** The diff of #93's squash commit, applied three-way, then P1 and P2, then `forge fmt`.
+
+Each follows the same steps:
+
+1. The tests first, alone, and the failing run shown (rule 5).
+2. The contracts, with the nine files read hunk by hunk.
+3. `npx hardhat test`, both runners, on the default profile and the isolated one.
+4. `npm run slither`, Halmos after `rm -rf forge-out`, `npm run validate:upgrades`, `npm run verify:reproducible`, `fmt:check`, `lint:sol`, `forge lint`, `tsc`.
+5. `npm run bench` on the commit before and the commit after, and the table written from this line's own numbers.
+6. The planted bugs of `main`'s review run again on the second pull request, since P1 and P2 change the code they were planted in.
+7. Stop for review. Push and merge on the owner's word.
+
+**What is not in this port.** The pages in `docs/` and `docs/md` for either change, which `main` does not have yet either; the lien agent's deployment part and profile check; `maxRedeem` knowing a lien. Each waits for `main`.
+
+**Risks.**
+
+1. The gas pass is worth less here. The calldata signature check and the transient guard are two of its savings, and this line gets neither. The benchmark decides whether any flow is dearer than before the port; a flow that is gets named, not hidden.
+2. `Gated4626Vault` has 340 bytes left in the trial's build. `ContractSizes.t.sol` passed, and the Hardhat build's figure is the one that counts and is not measured yet.
+3. A fix carried by hand can drift. After each pull request, `git diff main paris -- contracts` must show the standing differences, P1 and P2, and nothing else.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5399,3 +5447,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 18. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
 19. Mythril, run once on this line (2026-11-26): 161 findings read, none a defect; recorded in `SECURITY.md` §4, not a gate. Open: nothing.
 20. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
+21. Porting the lien agent and the review and gas pass (2026-11-29): a plan and a trial, nothing built. Open: whether `SignedEntry` takes the storage guard and the five signature checks stay in the memory form (P1, P2), and whether to tag after.
