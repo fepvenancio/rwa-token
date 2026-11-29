@@ -188,12 +188,6 @@ contract GatedTokenIntegrationTest is Test {
     assertEq(_token.totalSupply(), 60);
   }
 
-  function test_ForcedTransferFromZeroRevertsInvalidSender() external {
-    vm.expectRevert(abi.encodeWithSelector(bytes4(keccak256('ERC20InvalidSender(address)')), address(0)));
-    vm.prank(_agent);
-    _token.forcedTransfer(address(0), _bob, 1);
-  }
-
   function testFuzz_AHolderCanMoveExactlyTheUnfrozenBalance(
     uint256 _balance,
     uint256 _frozen

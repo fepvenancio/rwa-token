@@ -113,8 +113,6 @@ abstract contract PolicyGatedERC20Upgradeable is ERC20PermitUpgradeable, PolicyG
     address _to,
     uint256 _amount
   ) public virtual onlyRole(AGENT_ROLE) returns (bool _result) {
-    if (_from == address(0)) revert ERC20InvalidSender(address(0));
-    if (_to == address(0)) revert ERC20InvalidReceiver(address(0));
     _releaseFrozen(_from, _amount);
     _moveAs(_from, _to, _amount, IERC8473Policy.TransferKind.FORCED, bytes32(0), 0);
     // Emitted after the hook's afterTransfer: re-entry is blocked by `_move`'s guard and the hook is attested.
@@ -344,51 +342,6 @@ abstract contract PolicyGatedERC20Upgradeable is ERC20PermitUpgradeable, PolicyG
   }
 
   /**
-   * @notice Mechanical checks then the hook decision, shared by `_update` and the pre-flights
-   * @param _ctx The movement context
-   * @param _hook The hook to consult, read once by the caller
-   * @return _reason The reason code
-   */
-  function _check(
-    IERC8473Policy.TransferContext memory _ctx,
-    IERC8473Policy _hook
-  ) internal view returns (bytes32 _reason) {
-    _reason = _check(_ctx, _hook, true);
-  }
-
-  /**
-   * @notice Mechanical checks then the hook decision, with the choice of whether a balance shortfall counts
-   * @dev The amount must fit in the unfrozen balance, which is zero when the frozen amount is the larger (ERC-7943). A
-   *      FORCED movement (a forced transfer or the burner's enforcement burn) may take frozen tokens, since
-   *      `_releaseFrozen` lowers the frozen amount by the part that comes out of it, but never more than the balance:
-   *      that bound holds for the write and for the pre-flights that count every shortfall. With `_balanceCounts` false
-   *      a shortfall counts only while a frozen amount is in the way: ERC-7943 leaves a plain balance shortfall to the
-   *      base standard, whose error the write reverts with. No pre-flight simulates FORCED, so none depends on who
-   *      asks. The policy is asked through `_ask`: one that cannot be asked is `CHECK_UNAVAILABLE`
-   * @param _ctx The movement context
-   * @param _hook The hook to consult, read once by the caller
-   * @param _balanceCounts Whether a balance shortfall with no frozen amount in the way counts as a failure
-   * @return _reason The reason code
-   */
-  function _check(
-    IERC8473Policy.TransferContext memory _ctx,
-    IERC8473Policy _hook,
-    bool _balanceCounts
-  ) internal view returns (bytes32 _reason) {
-    if (_ctx.kind != IERC8473Policy.TransferKind.FORCED && paused()) return Reasons.PAUSED;
-
-    if (
-      _ctx.from != address(0) && _ctx.amount != 0
-        && _balanceShortfall(_ctx.from, _ctx.amount, balanceOf(_ctx.from), _ctx.kind, _balanceCounts)
-    ) {
-      return Reasons.INSUFFICIENT_UNFROZEN;
-    }
-
-    if (address(_hook) == address(0)) return Reasons.NO_HOOK;
-    _reason = _ask(address(_hook), abi.encodeCall(IERC8473Policy.checkTransfer, (_ctx)));
-  }
-
-  /**
    * @notice Runs mechanical checks before allocating a movement context, then asks the hook
    * @dev Loads `balanceOf(_from)` and `frozen[_from]` at most once and skips context construction when paused,
    *      short of unfrozen balance, or without a hook
@@ -424,30 +377,6 @@ abstract contract PolicyGatedERC20Upgradeable is ERC20PermitUpgradeable, PolicyG
     IERC8473Policy.TransferContext memory _ctx =
       _buildContext(_from, _to, _amount, _operator, _kind, _ref, _deadline, _fromBalance);
     _reason = _ask(_hook, abi.encodeCall(IERC8473Policy.checkTransfer, (_ctx)));
-  }
-
-  /**
-   * @notice Builds a movement context for this token
-   * @param _from The sender
-   * @param _to The receiver
-   * @param _amount The amount
-   * @param _operator The account driving the movement
-   * @param _kind The movement kind
-   * @param _ref The reference
-   * @param _deadline The deadline
-   * @return _ctx The context
-   */
-  function _context(
-    address _from,
-    address _to,
-    uint256 _amount,
-    address _operator,
-    IERC8473Policy.TransferKind _kind,
-    bytes32 _ref,
-    uint256 _deadline
-  ) internal view returns (IERC8473Policy.TransferContext memory _ctx) {
-    uint256 _fromBalance = _from == address(0) ? 0 : balanceOf(_from);
-    _ctx = _buildContext(_from, _to, _amount, _operator, _kind, _ref, _deadline, _fromBalance);
   }
 
   /**

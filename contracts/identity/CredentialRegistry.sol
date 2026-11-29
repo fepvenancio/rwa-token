@@ -135,7 +135,7 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
     _requireAttester(_id);
     if (_isKilled(_id)) revert CredentialRegistry_AttesterKilled(_id);
     if (_credential.issuedAt > block.timestamp) revert CredentialRegistry_IssuedInFuture(_credential.issuedAt);
-    if (!SignatureChecker.isValidSignatureNow(_attesters[_id].account, credentialHash(_credential), _sig)) {
+    if (!SignatureChecker.isValidSignatureNowCalldata(_attesters[_id].account, credentialHash(_credential), _sig)) {
       revert CredentialRegistry_BadSignature();
     }
 

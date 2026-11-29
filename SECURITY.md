@@ -205,7 +205,8 @@ Further limits recorded during review:
 - **`claimBatch` pays what it can and says what it could not.** Anyone may submit many holders' lines at once. A holder
   already paid, one the token says may not receive, and one the asset refuses, as a gated cash token refuses an account it
   does not accept, are passed over with an event and the last two stay unclaimed; a wrong proof or a line above the
-  funding reverts the batch. The payment is tried, and taken back in the books if the asset refuses it. An asset that
+  funding reverts the batch. Under a reentrancy guard, the payment is tried and the claim is recorded only when it
+  succeeds. An asset that
   burns all the gas it is given still fails the whole transaction, and the asset is whatever the maker and the checker
   agreed on. Pinned by `Distributor.t.sol::Distributor_ClaimBatch`.
 - **`OrderSettlement` moves tokens under allowances, bounded by signed orders.** A maker that trades through it gives it
@@ -519,7 +520,7 @@ Slither 0.11.5 runs as a CI gate with 0 findings, on the contracts that ship: `n
 | Detector | Reason |
 |---|---|
 | `naming-convention` | Wonderland style uses `_camelCase` for parameters and internals |
-| `assembly` | ERC-7201 storage accessors, and two bounded static calls that copy a fixed number of words and decode nothing: `PolicyGatedCoreUpgradeable` `_ask` (one word, every policy check) and `Gated4626Management` `_hasAdapters` (two) |
+| `assembly` | ERC-7201 storage accessors, two bounded static calls (`PolicyGatedCoreUpgradeable` `_ask` and `Gated4626Management` `_hasAdapters`), scratch-space leaf hashing (`Distributor._leafHash`), and temporary memory reuse around `abi.encode` (`OrderSettlement.orderHash`) |
 | `timestamp` | Intent deadlines and `validAfter`, lockups and settlement windows are time-based by specification |
 | `calls-loop` | The hook calls at most 16 attested rules, the fund at most 32 classes and the portfolio its attested adapters; a batch (`IntentExecutor.executeBatch`, `GuardedAccount.execute`) is the caller's own and atomic |
 
@@ -529,13 +530,13 @@ Inline suppressions (each carries its reason on the line above, in the source):
 |---|---|---|
 | `PolicyGatedERC20Upgradeable` `forcedTransfer` | `reentrancy-events` | Event after `afterTransfer`; re-entry is blocked by `_move`'s guard and the hook is attested |
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
-| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_availableToMove`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code with a constant, not a balance |
 | `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
 | `Distributor.sweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated721` `canTransfer`, `canTransferWithReason`, `_move` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
-| `Gated1155` `canTransfer`, `canTransferWithReason`, `_move`, `_availableToMove` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `Gated1155` `canTransfer`, `canTransferWithReason` | `incorrect-equality` | Compares a reason code with a constant, not a balance |
 | `FundHoldersRule` `after_`, `_senderLeavesFund`, `onInstall` | `incorrect-equality` | Same definition of a holder, for a class balance; in `onInstall` a supply compared with zero, because an empty class has no investor to count |
 | `FundHoldersRule` `_senderLeavesFund`, `_classReason` | `unused-return` | Only the fields the call needs are read from `admission`; `_senderLeavesFund` needs the sender's classes and exemption, since the rest was read for the receiver, and `_classReason` needs the class number and the installed rule |
 | `CredentialRegistry` `profileOf`, `isVerified` | `incorrect-equality` | Compares an enum standing with a constant, not a balance. The lapse itself is a strict `>` on the time, so a record reads `ACTIVE` through its last second |
@@ -554,8 +555,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `Gated4626Management` `collectFees`, `Gated4626Vault` `_withdraw` | `arbitrary-send-erc20` | The portfolio gave this vault an allowance at construction, for this; the recipient is the one the attested model names |
 | `Gated7540Vault` `_toSettlement`, `Gated4626Vault` `_toManagement` | `unused-return` | The functions handed to the second contract return nothing, and the target is the implementation's own immutable |
 | `SettlementWindowRule` | `weak-prng` | Calendar arithmetic on the timestamp, not randomness |
-| `ComplianceHook` `_store` | `uninitialized-local` | The after-mask starts at zero by design |
-| `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
+| `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
 | `Portfolio` `_allocate`, `_deallocate` | `reentrancy-benign`, `reentrancy-events`, `reentrancy-balance` | The guard is held, the adapter is attested, and what the move changed can only be measured after the call: the balance read before it is the point of the comparison. A reentrant target is refused (`test_AReentrantTargetCannotAllocateAgainMidCall`) |
 | `Portfolio` `allocate`, `_deallocate`, `removeAdapter` | `incorrect-equality` | A zero test on a caller's argument, and the definition of an empty adapter. A donation only delays a removal until the allocator brings it back |
 | `Portfolio` `_takeOff`, `ERC4626Adapter` `allocate`, `deallocate`, `_ask` | `unused-return` | The list removal is false only if the adapter was not there, which the caller has checked; the portfolio measures what a target move changed; a read needs only the first word of the answer |
@@ -638,7 +638,7 @@ forge lints on every `forge build`. It is not a gate: Slither is. `foundry.toml`
 | `encode-packed-collision` | The CREATE2 hash of a creation code and its encoded arguments |
 | `unsafe-oz-erc721-mint` | `Gated721.mint` is a plain mint on purpose: issuance makes no receiver callback |
 | `missing-inheritance` | `Gated7540Vault` and ERC-7575, a recorded decision; the other three share one function name with `IGovernanceTimelock` by chance |
-| `low-level-calls`, `inline-assembly` | The bounded static calls and the ERC-7201 storage accessors, as for Slither's `assembly` |
+| `low-level-calls`, `inline-assembly` | The bounded static calls, ERC-7201 storage accessors, scratch-space leaf hashing and temporary memory reuse, as for Slither's `assembly` |
 | `literal-instead-of-constant`, `unwrapped-modifier-logic`, `asm-keccak256`, `mixed-case-function` | Style and gas notes; the last is OpenZeppelin's `__X_init` naming |
 
 The compiler itself gives the shipped contracts no warning. Its warnings are in tests: functions that could be `view`, and shadowed names.

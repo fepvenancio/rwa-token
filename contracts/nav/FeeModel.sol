@@ -123,8 +123,8 @@ contract FeeModel is IFeeModel {
     (uint256 _due, bool _caughtUp) = _dueSinceTheMark(_before, _mark, _hurdled);
     if (_due <= _paidSince) return (0, _mark, false, _paidSince);
     _paid = Math.mulDiv(_due - _paidSince, _supply, _PRICE_SCALE);
-    // Inside a soft hurdle's catch-up, rounding up keeps `paidPerUnit` <= `_due - _paidSince` so repeated same-block
-    // accruals are idempotent; once caught up, rounding down keeps `_newMark` at or above the net price.
+    // Inside a soft hurdle's catch-up, rounding up prevents `paidPerUnit` from truncating to zero when supply > 1e18
+    // while keeping it <= `_due - _paidSince`; once caught up, rounding down keeps `_newMark` at or above the net price.
     uint256 _paidPerUnit =
       Math.mulDiv(_paid, _PRICE_SCALE, _supply, _caughtUp ? Math.Rounding.Floor : Math.Rounding.Ceil);
     if (!_caughtUp) return (_paid, _mark, false, _paidSince + _paidPerUnit);

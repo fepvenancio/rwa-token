@@ -119,6 +119,14 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
       emit IGated4626Vault.Accrued(_counted, 0);
       return;
     }
+    // An emptied vault cannot carry unbacked unpaid fees forward onto the next depositor's principal.
+    if (_supply < _VIRTUAL_SHARES) {
+      uint256 _owed = $.feesOwed;
+      if (_owed != 0) {
+        uint256 _priced = _pricedValue(IPortfolio($.portfolio));
+        if (_owed > _priced) $.feesOwed = _priced;
+      }
+    }
     (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) = _quoteFee($, _feeModel, _counted, _supply);
     $.last = _counted - _fee;
     $.lastAt = uint64(block.timestamp);
@@ -132,10 +140,10 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
 
   /**
    * @notice Reads the portfolio once to check whether dealing is stopped and compute the value to count before fees
-   * @dev Dealing stops when the price is not fresh, when the value is below fees owed, or when the value net of fees
-   *      reads nothing although holders with at least `_VIRTUAL_SHARES` have a value counted. With no shares, or fewer
-   *      share units than `_VIRTUAL_SHARES`, nothing is anyone's: `_counted` is zero so the next investor buys at par.
-   *      When no price is fresh, `_counted` is the last counted value
+   * @dev Dealing stops when the price is not fresh, or when the value net of fees reads nothing although holders with
+   *      at least `_VIRTUAL_SHARES` have a value counted (matching `Gated4626Adapter._targetDeals`). With no shares,
+   *      or fewer share units than `_VIRTUAL_SHARES`, nothing is anyone's: `_counted` is zero so the next investor
+   *      buys at par. When no price is fresh, `_counted` is the last counted value
    * @param $ The vault's storage
    * @param _portfolio The plugged portfolio
    * @return _stopped True when no usable price can be dealt at
@@ -149,13 +157,10 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     uint256 _last = $.last;
     if (!_priceFresh(_portfolio)) return (true, _last, 0);
     _supply = totalSupply();
-    uint256 _owed = $.feesOwed;
-    if (_supply < _VIRTUAL_SHARES && _owed == 0) return (false, 0, _supply);
-    uint256 _priced = _pricedValue(_portfolio);
-    if (_priced < _owed || (_last != 0 && _supply >= _VIRTUAL_SHARES && _priced == _owed)) {
-      return (true, 0, _supply);
-    }
     if (_supply < _VIRTUAL_SHARES) return (false, 0, _supply);
+    uint256 _priced = _pricedValue(_portfolio);
+    uint256 _owed = $.feesOwed;
+    if (_priced <= _owed) return (_last != 0, 0, _supply);
     uint256 _net;
     unchecked {
       _net = _priced - _owed;

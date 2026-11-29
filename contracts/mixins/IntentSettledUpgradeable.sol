@@ -55,7 +55,7 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
     _requireIntentTerms(_intent, _executor);
 
     _intentHash = intentHash(_intent);
-    if (!SignatureChecker.isValidSignatureNow(_intent.from, _intentHash, _sig)) {
+    if (!SignatureChecker.isValidSignatureNowCalldata(_intent.from, _intentHash, _sig)) {
       revert ERC8473PolicyRejected(Reasons.BAD_SIGNATURE);
     }
 
@@ -88,7 +88,8 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
   ) external view returns (bool _ok, bytes32 _reason) {
     _reason = hasRole(EXECUTOR_ROLE, _executor) ? _intentPreflight(_intent, _executor) : Reasons.NOT_EXECUTOR;
     if (
-      _reason == Reasons.TRANSFER_OK && !SignatureChecker.isValidSignatureNow(_intent.from, intentHash(_intent), _sig)
+      _reason == Reasons.TRANSFER_OK
+        && !SignatureChecker.isValidSignatureNowCalldata(_intent.from, intentHash(_intent), _sig)
     ) {
       _reason = Reasons.BAD_SIGNATURE;
     }
