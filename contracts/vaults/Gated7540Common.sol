@@ -119,14 +119,18 @@ abstract contract Gated7540Common is GatedVaultBase {
   ) internal view returns (Request memory _r) {
     Gated7540Storage storage $ = _getGated7540Storage();
     _r = $.requests[_controller][_isDeposit];
+    if (_r.period == 0) return _r;
     uint64 _settled = $.settledPeriod;
     // The walk is one controller's own request, so a revert in it could only fail that controller's own call.
     // aderyn-ignore-next-line(require-revert-in-loop)
     while (_r.period != 0 && _r.period <= _settled) {
-      Book memory _book = $.books[_r.period][_isDeposit];
-      uint128 _carried = Math.mulDiv(_r.pending, _book.carried, _book.paid).toUint128();
+      Book storage _book = $.books[_r.period][_isDeposit];
+      uint128 _bookPaid = _book.paid;
+      uint128 _bookOwed = _book.owed;
+      uint128 _bookCarried = _isDeposit ? 0 : _book.carried;
+      uint128 _carried = _bookCarried == 0 ? 0 : Math.mulDiv(_r.pending, _bookCarried, _bookPaid).toUint128();
       _r.paid += _r.pending - _carried;
-      _r.owed += Math.mulDiv(_r.pending, _book.owed, _book.paid).toUint128();
+      _r.owed += _r.pending == _bookPaid ? _bookOwed : Math.mulDiv(_r.pending, _bookOwed, _bookPaid).toUint128();
       _r.pending = _carried;
       _r.period = _carried == 0 ? 0 : _r.period + 1;
     }

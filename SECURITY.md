@@ -278,14 +278,15 @@ Further limits recorded during review:
   takes no token and may not read the caller, so the shared hook answers true for every caller and every movement pays
   the `afterTransfer` call, which returns at once for a token none of whose rules wants it. The draft says a policy keeps
   no movement-derived state from an earlier installation; the fund's investor count is kept on purpose, and
-  `FundHoldersRule.onInstall` refuses to go live unless the class has no supply or the previous policy listed the rule.
-  A hook replacement that lists the rule on both sides therefore keeps the count; one that dropped it in between cannot
-  bring it back without emptying the class. The hook tells every rule before it stores a list from the installation's data, so
+  `FundHoldersRule.onInstall` refuses to go live unless the previous policy listed the rule, or the class has no supply
+  and the fund has not registered it yet. A hook replacement that lists the rule on both sides therefore keeps the
+  count; one that dropped it in between cannot bring it back. The hook tells every rule before it stores a list from the installation's data, so
   installing the same hook again with the rule added is refused too. `setRules` tells every rule it adds the same way
-  (2026-11-19; until then it called no rule), so a list that dropped the rule cannot take it back while the class has a
-  supply. The rule accepts a previous list that held another rule of the same fund, which is how a fund's rule is
-  replaced on a class with holders. What is left is a limit, not a gap: a class that ran without the rule stays
-  un-capped until it is empty, there is no recount, and `Fund.isClassIntact` and `firstBrokenClass` show it.
+  (2026-11-19; until then it called no rule), so a list that dropped the rule cannot take it back. The rule accepts a previous list that held another rule of the same fund, which is how a fund's rule is
+  replaced on a class with holders. What is left is a limit, not a gap: a registered class that drops the rule stays
+  un-capped for good, emptied or not, because holders that left it meanwhile are still in the fund's count and there
+  is no recount (until 2026-11-29 an emptied class could take the rule back over that count). `Fund.isClassIntact`
+  and `firstBrokenClass` show it, and the fund goes on counting the holders the class had when it dropped the rule.
 - **`installPolicy` runs the new policy's code.** The token calls the policy's `onInstall` while holding its reentrancy
   guard, so the policy cannot move tokens or install another policy from there, and a revert undoes the installation.
   The policy is attested and the call is the timelock's.
@@ -322,14 +323,23 @@ Further limits recorded during review:
   ERC-7540 requires.
 - **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. `ERC20CallValidator.MAX_PER_CALL` bounds one call and is no rate limit: `execute` takes a batch, so one transaction can make any number of transfers of that amount to the validator's one address, and so can many transactions. The money can only go to that address, which the timelock chose. A custodian that does not return money is an off-chain risk no contract covers.
 - **A management fee on a 4626 needs an asset with at least six decimals,** and the post-deploy check refuses one with fewer. On a chain with no gas price the counting described below costs nothing.
+- **A deposit into a 4626 with no shares writes off the fees owed that its portfolio no longer holds.** With no shares
+  the portfolio holds the fee recipient's money and nobody else's, so a loss there is the recipient's, and left owed it
+  would come out of the next deposit. Only a deposit that brings money and is open to its receiver writes it off
+  (`FeesWrittenOff`); a deposit of nothing, a count or a collection does not, so a value that comes back first still pays. The reading is the portfolio's value at that moment: a recipient
+  that leaves fees uncollected in an adapter of an emptied vault bears a fall there that a depositor arrives during, a
+  temporary one included. The recipient avoids it by collecting when a vault empties.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
   complete, the mark moves to the price after what a count actually charges, so a charge that rounds down moves it to the
   whole price, for the reason under "With no shares nothing is anyone's" below. Under one raw unit of fee is lost per count,
   the management fee's bound, and on a 4626 anyone can count. Inside a soft hurdle's catch-up a charge that rounds down
-  changes nothing. Pinned by `FeeModel.t.sol::test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice` and
-  `test_AChargeInsideTheBandThatRoundsToNothingChangesNothing`.
+  changes nothing. Where each count's fee is under a unit, the vault pays none: 1,000 shares of a 6-decimal asset
+  gaining one raw unit per count pay nothing, where one count of the whole gain takes 200. Leaving the mark instead was
+  tried on 2026-11-29 and charges the gain to whoever holds the shares when it adds up. Pinned by
+  `FeeModel.t.sol::test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice`,
+  `test_AChargeInsideTheBandThatRoundsToNothingChangesNothing` and `test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`.
 - **A soft hurdle's catch-up is carried across counts.** The desk and the 4626 keep `paidSinceMark`, the performance fee
   paid since the mark last moved, so a count or a period that ends inside the catch-up leaves the mark and its clock where
   they were, and the count that completes it charges what one count would have, to within a unit of rounding. Without it,
@@ -519,7 +529,7 @@ Slither 0.11.5 runs as a CI gate with 0 findings, on the contracts that ship: `n
 | Detector | Reason |
 |---|---|
 | `naming-convention` | Wonderland style uses `_camelCase` for parameters and internals |
-| `assembly` | ERC-7201 storage accessors, and three bounded static calls that copy a fixed number of words and decode nothing: `PolicyGatedCoreUpgradeable` `_ask` (one word, every policy check), `ERC4626Adapter` `_ask` (one word) and `Gated4626Management` `_hasAdapters` (two) |
+| `assembly` | ERC-7201 storage accessors, three bounded static calls that copy a fixed number of words and decode nothing (`PolicyGatedCoreUpgradeable` `_ask`, one word, every policy check; `ERC4626Adapter` `_ask`, one word; `Gated4626Management` `_hasAdapters`, two), scratch-space leaf hashing (`Distributor._leafHash`), and temporary memory reuse around `abi.encode` (`OrderSettlement.orderHash`) |
 | `timestamp` | Intent deadlines and `validAfter`, lockups and settlement windows are time-based by specification |
 | `calls-loop` | The hook calls at most 16 attested rules, the fund at most 32 classes and the portfolio its attested adapters; a batch (`IntentExecutor.executeBatch`, `GuardedAccount.execute`) is the caller's own and atomic |
 
@@ -529,13 +539,13 @@ Inline suppressions (each carries its reason on the line above, in the source):
 |---|---|---|
 | `PolicyGatedERC20Upgradeable` `forcedTransfer` | `reentrancy-events` | Event after `afterTransfer`; re-entry is blocked by `_move`'s guard and the hook is attested |
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
-| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`, `_move`, `_availableToMove`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code with a constant, not a balance |
 | `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
 | `Distributor.sweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated721` `canTransfer`, `canTransferWithReason`, `_move` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
-| `Gated1155` `canTransfer`, `canTransferWithReason`, `_move`, `_availableToMove` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
+| `Gated1155` `canTransfer`, `canTransferWithReason` | `incorrect-equality` | Compares a reason code with a constant, not a balance |
 | `FundHoldersRule` `after_`, `_senderLeavesFund`, `onInstall` | `incorrect-equality` | Same definition of a holder, for a class balance; in `onInstall` a supply compared with zero, because an empty class has no investor to count |
 | `FundHoldersRule` `_senderLeavesFund`, `_classReason` | `unused-return` | Only the fields the call needs are read from `admission`; `_senderLeavesFund` needs the sender's classes and exemption, since the rest was read for the receiver, and `_classReason` needs the class number and the installed rule |
 | `CredentialRegistry` `profileOf`, `isVerified` | `incorrect-equality` | Compares an enum standing with a constant, not a balance. The lapse itself is a strict `>` on the time, so a record reads `ACTIVE` through its last second |
@@ -554,8 +564,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `Gated4626Management` `collectFees`, `Gated4626Vault` `_withdraw` | `arbitrary-send-erc20` | The portfolio gave this vault an allowance at construction, for this; the recipient is the one the attested model names |
 | `Gated7540Vault` `_toSettlement`, `Gated4626Vault` `_toManagement` | `unused-return` | The functions handed to the second contract return nothing, and the target is the implementation's own immutable |
 | `SettlementWindowRule` | `weak-prng` | Calendar arithmetic on the timestamp, not randomness |
-| `ComplianceHook` `_store` | `uninitialized-local` | The after-mask starts at zero by design |
-| `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
+| `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
 | `Portfolio` `_allocate`, `_deallocate` | `reentrancy-benign`, `reentrancy-events`, `reentrancy-balance` | The guard is held, the adapter is attested, and what the move changed can only be measured after the call: the balance read before it is the point of the comparison. A reentrant target is refused (`test_AReentrantTargetCannotAllocateAgainMidCall`) |
 | `Portfolio` `allocate`, `_deallocate`, `removeAdapter` | `incorrect-equality` | A zero test on a caller's argument, and the definition of an empty adapter. A donation only delays a removal until the allocator brings it back |
 | `Portfolio` `_takeOff`, `ERC4626Adapter` `allocate`, `deallocate` | `unused-return` | The list removal is false only if the adapter was not there, which the caller has checked; the portfolio measures what a target move changed |
@@ -637,7 +646,7 @@ forge lints on every `forge build`. It is not a gate: Slither is. `foundry.toml`
 | `encode-packed-collision` | The CREATE2 hash of a creation code and its encoded arguments |
 | `unsafe-oz-erc721-mint` | `Gated721.mint` is a plain mint on purpose: issuance makes no receiver callback |
 | `missing-inheritance` | `Gated7540Vault` and ERC-7575, a recorded decision; the other three share one function name with `IGovernanceTimelock` by chance |
-| `low-level-calls`, `inline-assembly` | The bounded static calls and the ERC-7201 storage accessors, as for Slither's `assembly` |
+| `low-level-calls`, `inline-assembly` | The bounded static calls, ERC-7201 storage accessors, scratch-space leaf hashing and temporary memory reuse, as for Slither's `assembly` |
 | `literal-instead-of-constant`, `unwrapped-modifier-logic`, `asm-keccak256`, `mixed-case-function` | Style and gas notes; the last is OpenZeppelin's `__X_init` naming |
 
 One rule is kept on and answered in the source instead: `reentrancy-no-eth` flags `_status`, the storage reentrancy guard's own variable, where the guard is held across a call: in `Portfolio`'s `allocate` and `deallocate` and in `DvPExecutor`'s two entry points. Four `forge-lint` comments give that reason, in `Portfolio._allocate` and `_deallocate` and in `DvPExecutor.executeDvP3009` and `_executeLeg`.

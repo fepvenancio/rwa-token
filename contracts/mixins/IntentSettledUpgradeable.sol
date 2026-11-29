@@ -48,31 +48,36 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
     TransferIntent calldata _intent,
     bytes calldata _sig
   ) external onlyRole(EXECUTOR_ROLE) returns (bytes32 _intentHash) {
-    bytes32 _reason = _intentPreflight(_intent, _msgSender());
-    if (_reason != Reasons.TRANSFER_OK) revert ERC8473PolicyRejected(_reason);
+    address _executor = _msgSender();
+    if (block.timestamp > _intent.deadline) revert ERC8473PolicyRejected(Reasons.INTENT_EXPIRED);
+    mapping(uint256 _wordKey => uint256 _wordBits) storage _words = _getIntentSettledStorage().nonces[_intent.from];
+    (uint256 _word, uint256 _newBits) = _prepareNonce(_words, _intent.nonce);
+    _requireIntentTerms(_intent, _executor);
 
     _intentHash = intentHash(_intent);
     if (!SignatureChecker.isValidSignatureNow(_intent.from, _intentHash, _sig)) {
       revert ERC8473PolicyRejected(Reasons.BAD_SIGNATURE);
     }
 
-    _useNonce(_intent.from, _intent.nonce);
+    _words[_word] = _newBits;
     _moveAs(
       _intent.from, _intent.to, _intent.amount, IERC8473Policy.TransferKind.EXECUTED, _intent.ref, _intent.deadline
     );
 
     // Emitted after the hook's afterTransfer: re-entry is blocked by `_move`'s guard and the hook is attested.
     // slither-disable-next-line reentrancy-events
-    emit IntentExecuted(_intentHash, _intent.from, _intent.to, _intent.amount, _msgSender(), _intent.ref);
+    emit IntentExecuted(_intentHash, _intent.from, _intent.to, _intent.amount, _executor, _intent.ref);
   }
 
   /// @inheritdoc ITransferIntent
   function cancelIntent(
     bytes32 _nonce
   ) external {
-    if (_nonceUsed(_msgSender(), _nonce)) revert ERC8473PolicyRejected(Reasons.NONCE_USED);
-    _useNonce(_msgSender(), _nonce);
-    emit IntentCancelled(_msgSender(), _nonce);
+    address _signer = _msgSender();
+    mapping(uint256 _wordKey => uint256 _wordBits) storage _words = _getIntentSettledStorage().nonces[_signer];
+    (uint256 _word, uint256 _newBits) = _prepareNonce(_words, _nonce);
+    _words[_word] = _newBits;
+    emit IntentCancelled(_signer, _nonce);
   }
 
   /// @inheritdoc ITransferIntent
@@ -88,17 +93,15 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
       _reason = Reasons.BAD_SIGNATURE;
     }
     if (_reason == Reasons.TRANSFER_OK) {
-      _reason = _check(
-        _context(
-          _intent.from,
-          _intent.to,
-          _intent.amount,
-          _executor,
-          IERC8473Policy.TransferKind.EXECUTED,
-          _intent.ref,
-          _intent.deadline
-        ),
-        _policy()
+      _reason = _checkTransfer(
+        _intent.from,
+        _intent.to,
+        _intent.amount,
+        _executor,
+        IERC8473Policy.TransferKind.EXECUTED,
+        _intent.ref,
+        _intent.deadline,
+        true
       );
     }
     _ok = _reason == Reasons.TRANSFER_OK;
@@ -134,15 +137,16 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
   function __IntentSettled_init() internal onlyInitializing {} // aderyn-ignore(empty-block)
 
   /**
-   * @notice Marks a signer's nonce as used
-   * @param _signer The signer
-   * @param _nonce The nonce
+   * @notice Reverts unless the intent's executor, consideration, `validAfter` and receiver checks pass
+   * @param _intent The intent
+   * @param _executor The account calling `executeTransfer`
    */
-  function _useNonce(
-    address _signer,
-    bytes32 _nonce
-  ) private {
-    _getIntentSettledStorage().nonces[_signer][uint256(_nonce) >> 8] |= 1 << (uint256(_nonce) & 0xff);
+  function _requireIntentTerms(
+    TransferIntent calldata _intent,
+    address _executor
+  ) private view {
+    bytes32 _reason = _intentTermsPreflight(_intent, _executor);
+    if (_reason != Reasons.TRANSFER_OK) revert ERC8473PolicyRejected(_reason);
   }
 
   /**
@@ -159,6 +163,19 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
   ) private view returns (bytes32 _reason) {
     if (block.timestamp > _intent.deadline) return Reasons.INTENT_EXPIRED;
     if (_nonceUsed(_intent.from, _intent.nonce)) return Reasons.NONCE_USED;
+    _reason = _intentTermsPreflight(_intent, _executor);
+  }
+
+  /**
+   * @notice Checks the intent fields after deadline and nonce: consideration/executor, `validAfter` and receiver
+   * @param _intent The intent
+   * @param _executor The account calling `executeTransfer`, or the one `canExecute` asks about
+   * @return _reason The reason code
+   */
+  function _intentTermsPreflight(
+    TransferIntent calldata _intent,
+    address _executor
+  ) private view returns (bytes32 _reason) {
     if (_intent.executor == address(0)) {
       if (_intent.considerationToken != address(0) || _intent.considerationAmount != 0) {
         return Reasons.CONSIDERATION_NEEDS_EXECUTOR;
@@ -169,6 +186,24 @@ abstract contract IntentSettledUpgradeable is PolicyGatedERC20Upgradeable, ITran
     if (block.timestamp < _intent.validAfter) return Reasons.INTENT_NOT_YET_VALID;
     if (_intent.to == address(0)) return Reasons.ZERO_RECEIVER;
     _reason = Reasons.TRANSFER_OK;
+  }
+
+  /**
+   * @notice Checks that a nonce bit is unused and computes the updated bitmap word to write
+   * @param _words The signer's nonce bitmap mapping
+   * @param _nonce The nonce to consume
+   * @return _word The bitmap word key
+   * @return _newBits The bitmap word with `_nonce`'s bit set
+   */
+  function _prepareNonce(
+    mapping(uint256 _wordKey => uint256 _wordBits) storage _words,
+    bytes32 _nonce
+  ) private view returns (uint256 _word, uint256 _newBits) {
+    _word = uint256(_nonce) >> 8;
+    uint256 _bit = 1 << (uint256(_nonce) & 0xff);
+    uint256 _bits = _words[_word];
+    if (_bits & _bit != 0) revert ERC8473PolicyRejected(Reasons.NONCE_USED);
+    _newBits = _bits | _bit;
   }
 
   /**

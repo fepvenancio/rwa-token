@@ -5,6 +5,7 @@ import {IERC4626} from '@openzeppelin/contracts/interfaces/IERC4626.sol';
 import {IERC20} from '@openzeppelin/contracts/token/ERC20/IERC20.sol';
 import {IERC20Permit} from '@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol';
 import {SafeERC20} from '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';
+import {ReentrancyGuard} from '@openzeppelin/contracts/utils/ReentrancyGuard.sol';
 import {EIP712} from '@openzeppelin/contracts/utils/cryptography/EIP712.sol';
 import {SignatureChecker} from '@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol';
 
@@ -17,7 +18,7 @@ import {ISignedEntry} from 'interfaces/ISignedEntry.sol';
  * @notice Lets an investor enter a vault with one signature while a relayer pays the gas, as specified in `ISignedEntry`
  * @dev Immutable, with no roles. Anyone can deploy and run one, and a vault's policy decides whether to accept it as a payer
  */
-contract SignedEntry is EIP712, ISignedEntry {
+contract SignedEntry is EIP712, ReentrancyGuard, ISignedEntry {
   using SafeERC20 for IERC20;
 
   /// @notice The EIP-712 type of what the investor signs
@@ -42,7 +43,7 @@ contract SignedEntry is EIP712, ISignedEntry {
     uint8 _v,
     bytes32 _r,
     bytes32 _s
-  ) external returns (uint256 _shares) {
+  ) external nonReentrant returns (uint256 _shares) {
     bytes32 _hash = _accept(_entry, _entrySig);
     IERC20 _asset = IERC20(IERC4626(_entry.vault).asset());
     // Anyone can submit a signed permit first, and that must not stop the entry: only the allowance matters.
@@ -60,7 +61,7 @@ contract SignedEntry is EIP712, ISignedEntry {
     Entry calldata _entry,
     bytes calldata _entrySig,
     bytes calldata _cashSig
-  ) external returns (uint256 _shares) {
+  ) external nonReentrant returns (uint256 _shares) {
     bytes32 _hash = _accept(_entry, _entrySig);
     IERC20 _asset = IERC20(IERC4626(_entry.vault).asset());
     IERC3009(address(_asset))
@@ -80,8 +81,11 @@ contract SignedEntry is EIP712, ISignedEntry {
   function cancelEntry(
     bytes32 _nonce
   ) external {
-    if (_nonceUsed(msg.sender, _nonce)) revert SignedEntry_NonceUsed();
-    _useNonce(msg.sender, _nonce);
+    uint256 _word = uint256(_nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_nonce) & 0xff);
+    uint256 _bits = _nonces[msg.sender][_word];
+    if (_bits & _mask != 0) revert SignedEntry_NonceUsed();
+    _nonces[msg.sender][_word] = _bits | _mask;
     emit EntryCancelled(msg.sender, _nonce);
   }
 
@@ -97,7 +101,7 @@ contract SignedEntry is EIP712, ISignedEntry {
     address _investor,
     bytes32 _nonce
   ) external view returns (bool _used) {
-    _used = _nonceUsed(_investor, _nonce);
+    _used = _nonces[_investor][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
   }
 
   /// @inheritdoc ISignedEntry
@@ -119,11 +123,15 @@ contract SignedEntry is EIP712, ISignedEntry {
   ) private returns (bytes32 _hash) {
     if (block.timestamp > _entry.deadline) revert SignedEntry_Expired();
     if (block.timestamp < _entry.validAfter) revert SignedEntry_NotYetValid();
-    if (_nonceUsed(_entry.investor, _entry.nonce)) revert SignedEntry_NonceUsed();
+    address _investor = _entry.investor;
+    uint256 _word = uint256(_entry.nonce) >> 8;
+    uint256 _mask = 1 << (uint256(_entry.nonce) & 0xff);
+    uint256 _bits = _nonces[_investor][_word];
+    if (_bits & _mask != 0) revert SignedEntry_NonceUsed();
     if (_entry.asynchronous && _entry.minShares != 0) revert SignedEntry_MinimumOnARequest();
     _hash = entryHash(_entry);
-    if (!SignatureChecker.isValidSignatureNow(_entry.investor, _hash, _sig)) revert SignedEntry_BadSignature();
-    _useNonce(_entry.investor, _entry.nonce);
+    if (!SignatureChecker.isValidSignatureNow(_investor, _hash, _sig)) revert SignedEntry_BadSignature();
+    _nonces[_investor][_word] = _bits | _mask;
   }
 
   /**
@@ -154,29 +162,4 @@ contract SignedEntry is EIP712, ISignedEntry {
   }
 
   // slither-disable-end reentrancy-events
-
-  /**
-   * @notice Marks an investor's nonce as used
-   * @param _investor The investor
-   * @param _nonce The nonce
-   */
-  function _useNonce(
-    address _investor,
-    bytes32 _nonce
-  ) private {
-    _nonces[_investor][uint256(_nonce) >> 8] |= 1 << (uint256(_nonce) & 0xff);
-  }
-
-  /**
-   * @notice Whether an investor's nonce was used or cancelled
-   * @param _investor The investor
-   * @param _nonce The nonce
-   * @return _used True if used
-   */
-  function _nonceUsed(
-    address _investor,
-    bytes32 _nonce
-  ) private view returns (bool _used) {
-    _used = _nonces[_investor][uint256(_nonce) >> 8] & (1 << (uint256(_nonce) & 0xff)) != 0;
-  }
 }

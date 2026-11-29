@@ -32,12 +32,13 @@ contract ERC4626CallValidator is ICallValidator {
     bytes4 _selector = bytes4(_data);
     if (_selector == IERC4626.deposit.selector || _selector == IERC4626.mint.selector) {
       if (_data.length != _ENTRY_LENGTH) return false;
-      (, address _receiver) = abi.decode(_data[_SELECTOR_LENGTH:], (uint256, address));
-      _allowed = _receiver == _account;
+      (, uint256 _rawReceiver) = abi.decode(_data[_SELECTOR_LENGTH:], (uint256, uint256));
+      _allowed = _rawReceiver == uint256(uint160(_account));
     } else if (_selector == IERC4626.withdraw.selector || _selector == IERC4626.redeem.selector) {
       if (_data.length != _EXIT_LENGTH) return false;
-      (, address _receiver, address _owner) = abi.decode(_data[_SELECTOR_LENGTH:], (uint256, address, address));
-      _allowed = _receiver == _account && _owner == _account;
+      (, uint256 _rawReceiver, uint256 _rawOwner) = abi.decode(_data[_SELECTOR_LENGTH:], (uint256, uint256, uint256));
+      uint256 _expected = uint256(uint160(_account));
+      _allowed = _rawReceiver == _expected && _rawOwner == _expected;
     }
   }
 }

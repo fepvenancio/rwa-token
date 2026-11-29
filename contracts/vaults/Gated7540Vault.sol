@@ -523,13 +523,22 @@ contract Gated7540Vault is
     bool _isDeposit
   ) private {
     Gated7540Storage storage $ = _getGated7540Storage();
-    Request memory _r = _request(_controller, _isDeposit);
+    Request storage _req = $.requests[_controller][_isDeposit];
     uint64 _open = $.openPeriod;
-    if (_r.period != 0 && _r.period != _open) revert Gated7540Vault_EarlierRequestUnsettled(_r.period);
+    uint64 _period = _req.period;
     uint128 _added = _amount.toUint128();
-    _r.period = _open;
-    _r.pending += _added;
-    _store(_controller, _isDeposit, _r);
+    if (_period == _open) {
+      _req.pending += _added;
+    } else if (_period == 0) {
+      _req.period = _open;
+      _req.pending = _added;
+    } else {
+      Request memory _r = _request(_controller, _isDeposit);
+      if (_r.period != 0 && _r.period != _open) revert Gated7540Vault_EarlierRequestUnsettled(_r.period);
+      _r.period = _open;
+      _r.pending += _added;
+      _store(_controller, _isDeposit, _r);
+    }
     $.books[_open][_isDeposit].paid += _added;
   }
 
@@ -554,9 +563,10 @@ contract Gated7540Vault is
     uint256 _claimable = _givenPaid ? _r.paid : _r.owed;
     if (_amount > _claimable) revert Gated7540Vault_ExceedsClaimable(_amount, _claimable);
     if (_givenPaid) {
-      (_paid, _owed) = (_amount, Math.mulDiv(_amount, _r.owed, _r.paid));
+      (_paid, _owed) = (_amount, _amount == _r.paid ? _r.owed : Math.mulDiv(_amount, _r.owed, _r.paid));
     } else {
-      (_paid, _owed) = (Math.mulDiv(_amount, _r.paid, _r.owed, Math.Rounding.Ceil), _amount);
+      (_paid, _owed) =
+      (_amount == _r.owed ? _r.paid : Math.mulDiv(_amount, _r.paid, _r.owed, Math.Rounding.Ceil), _amount);
     }
     if (_givenPaid && _owed == 0) revert Gated7540Vault_ZeroAmount();
     // Neither exceeds what the request holds, each being a share of it at most, so both fit.

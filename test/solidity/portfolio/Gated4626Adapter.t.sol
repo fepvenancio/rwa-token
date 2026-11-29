@@ -189,6 +189,22 @@ contract Gated4626AdapterUnit_FailedReads is Gated4626AdapterUnitTest {
     _assertNotFreshAndNoRevert();
   }
 
+  /// @dev No answer is "does not deal" whatever the other answers are: with nothing counted, or with fewer share
+  ///      units than one unit buys, the target would deal on a read of nothing, but not on no read at all
+  function test_APortfolioThatCannotGiveItsValueIsNotFreshWhateverTheTargetCounted() external {
+    vm.mockCallRevert(_targetPortfolio, abi.encodeCall(IPortfolio.pricedValue, ()), 'mid-move');
+    _targetIs(false, _targetPortfolio, 0, 1000e12, 5e6);
+    _assertNotFreshAndNoRevert();
+    _targetIs(false, _targetPortfolio, 1000e6, 1e6 - 1, 5e6);
+    _assertNotFreshAndNoRevert();
+  }
+
+  function test_ATargetThatCannotSayWhatItOwesIsNotFreshWhateverItCounted() external {
+    _targetIs(false, _targetPortfolio, 0, 1000e12, 5e6);
+    vm.mockCallRevert(_target, abi.encodeCall(IGated4626Vault.feesOwed, ()), 'no');
+    _assertNotFreshAndNoRevert();
+  }
+
   function test_ATargetThatCannotGiveWhatItCountedOwesOrIssuedIsNotFresh() external {
     bytes[3] memory _calls = [
       abi.encodeCall(IGated4626Vault.lastCounted, ()),

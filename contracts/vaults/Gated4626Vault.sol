@@ -159,8 +159,13 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     uint256 _assets,
     address _receiver
   ) public override(ERC4626Upgradeable) returns (uint256 _shares) {
-    _accrue();
-    _shares = super.deposit(_assets, _receiver);
+    (bool _closed, uint256 _total, uint256 _supply) = _prepareEntry(_receiver);
+    if (_assets != 0) {
+      if (_closed) revert ERC4626ExceededMaxDeposit(_receiver, _assets, 0);
+      _writeOffLostFees(_supply);
+    }
+    _shares = _toShares(_assets, _total, _supply, Math.Rounding.Floor);
+    _deposit(_msgSender(), _receiver, _assets, _shares);
   }
 
   /**
@@ -171,8 +176,13 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     uint256 _shares,
     address _receiver
   ) public override(ERC4626Upgradeable) returns (uint256 _assets) {
-    _accrue();
-    _assets = super.mint(_shares, _receiver);
+    (bool _closed, uint256 _total, uint256 _supply) = _prepareEntry(_receiver);
+    if (_shares != 0) {
+      if (_closed) revert ERC4626ExceededMaxMint(_receiver, _shares, 0);
+      _writeOffLostFees(_supply);
+    }
+    _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Ceil);
+    _deposit(_msgSender(), _receiver, _assets, _shares);
   }
 
   /**
@@ -184,8 +194,11 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _receiver,
     address _owner
   ) public override(ERC4626Upgradeable) returns (uint256 _shares) {
-    _accrue();
-    _shares = super.withdraw(_assets, _receiver, _owner);
+    (uint256 _maxShares, uint256 _total, uint256 _supply) = _prepareExit(_owner);
+    uint256 _maxAssets = _toAssets(_maxShares, _total, _supply, Math.Rounding.Floor);
+    if (_assets > _maxAssets) revert ERC4626ExceededMaxWithdraw(_owner, _assets, _maxAssets);
+    _shares = _toShares(_assets, _total, _supply, Math.Rounding.Ceil);
+    _withdraw(_msgSender(), _receiver, _owner, _assets, _shares);
   }
 
   /**
@@ -197,8 +210,10 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _receiver,
     address _owner
   ) public override(ERC4626Upgradeable) returns (uint256 _assets) {
-    _accrue();
-    _assets = super.redeem(_shares, _receiver, _owner);
+    (uint256 _maxShares, uint256 _total, uint256 _supply) = _prepareExit(_owner);
+    if (_shares > _maxShares) revert ERC4626ExceededMaxRedeem(_owner, _shares, _maxShares);
+    _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Floor);
+    _withdraw(_msgSender(), _receiver, _owner, _assets, _shares);
   }
 
   /**
@@ -206,9 +221,11 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
    * @dev With a portfolio, the counted value net of any fee due now; it never reverts on a loss below the fees owed
    */
   function totalAssets() public view override returns (uint256 _total) {
-    if (_getGated4626Storage().portfolio == address(0)) return super.totalAssets();
-    (uint256 _counted, uint256 _fee,,,) = _counting();
-    _total = _counted - _fee;
+    Gated4626Storage storage $ = _getGated4626Storage();
+    address _portfolio = $.portfolio;
+    if (_portfolio == address(0)) return super.totalAssets();
+    (bool _stopped, uint256 _counted, uint256 _supply) = _countAndCheck($, IPortfolio(_portfolio));
+    _total = _stopped ? _counted : _netTotalAssets($, _counted, _supply);
   }
 
   /**
@@ -244,16 +261,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   function maxRedeem(
     address _owner
   ) public view override returns (uint256 _maxShares) {
-    if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK || _dealingStopped()) return 0;
-    _maxShares = _unfrozenBalance(_owner);
-    address _portfolio = _getGated4626Storage().portfolio;
-    if (_portfolio != address(0)) {
-      uint256 _liquid = IPortfolio(_portfolio).liquidAssets();
-      // Rounding the liquid assets down to shares would strand dust from a position that is wholly liquid.
-      if (_convertToAssets(_maxShares, Math.Rounding.Floor) > _liquid) {
-        _maxShares = _convertToShares(_liquid, Math.Rounding.Floor);
-      }
-    }
+    (_maxShares,,) = _maxExit(_owner, false);
   }
 
   /**
@@ -263,7 +271,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   function maxWithdraw(
     address _owner
   ) public view override returns (uint256 _maxAssets) {
-    _maxAssets = _convertToAssets(maxRedeem(_owner), Math.Rounding.Floor);
+    (uint256 _maxShares, uint256 _total, uint256 _supply) = _maxExit(_owner, true);
+    _maxAssets = _toAssets(_maxShares, _total, _supply, Math.Rounding.Floor);
   }
 
   /// @inheritdoc PolicyGatedERC20Upgradeable
@@ -336,6 +345,82 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   }
 
   /**
+   * @notice Accrues the portfolio once and checks whether deposits are open for `_receiver`, returning the cached totals
+   * @param _receiver The receiver of the shares
+   * @return _closed True when deposits or mints for `_receiver` must be capped at zero
+   * @return _total The vault's total assets after accrual (0 when `_closed` is true)
+   * @return _supply The vault's share supply (0 when `_closed` is true)
+   */
+  function _prepareEntry(
+    address _receiver
+  ) private returns (bool _closed, uint256 _total, uint256 _supply) {
+    Gated4626Storage storage $ = _getGated4626Storage();
+    address _portfolio = $.portfolio;
+    if (_portfolio == address(0)) {
+      if (_mintProbe(_receiver) != Reasons.TRANSFER_OK) return (true, 0, 0);
+      return (false, super.totalAssets(), totalSupply());
+    }
+    (bool _stopped, uint256 _counted, uint256 _shareSupply) = _countAndCheck($, IPortfolio(_portfolio));
+    if (_stopped) return (true, 0, 0);
+    _recordAccrual($, _counted, _shareSupply);
+    if (_mintProbe(_receiver) != Reasons.TRANSFER_OK || $.exitOnly || _writtenOff(IPortfolio(_portfolio))) {
+      return (true, 0, 0);
+    }
+    (_total, _supply) = ($.last, _shareSupply);
+  }
+
+  /**
+   * @notice Writes off the fees owed that the portfolio of a vault with no shares no longer holds
+   * @dev With no shares, or fewer share units than `_VIRTUAL_SHARES`, what the portfolio holds is the fee recipient's
+   *      and nobody else's, so a loss there is the recipient's. Left owed, it would come out of the next deposit. Only
+   *      a deposit that brings money and is open to its receiver writes it off: a deposit of nothing, a count or a
+   *      collection leaves it owed, so a value that comes back before anyone deposits still pays it. The reading is
+   *      the portfolio's value at this moment, so a recipient that leaves fees uncollected in an adapter of an emptied
+   *      vault bears a fall there that a depositor arrives during. Fees are owed only with a portfolio plugged, so
+   *      the portfolio is read only when something is owed
+   * @param _supply The share supply
+   */
+  function _writeOffLostFees(
+    uint256 _supply
+  ) private {
+    if (_supply >= _VIRTUAL_SHARES) return;
+    Gated4626Storage storage $ = _getGated4626Storage();
+    uint256 _owed = $.feesOwed;
+    if (_owed != 0) {
+      uint256 _backed = _pricedValue(IPortfolio($.portfolio));
+      if (_owed > _backed) {
+        $.feesOwed = _backed;
+        emit FeesWrittenOff(_owed, _backed);
+      }
+    }
+  }
+
+  /**
+   * @notice Accrues the portfolio once and computes `_owner`'s maximum redeemable shares and cached totals
+   * @param _owner The share owner
+   * @return _maxShares The most shares `_owner` may redeem or withdraw against now
+   * @return _total The vault's total assets after accrual (0 when `_maxShares` is 0)
+   * @return _supply The vault's share supply (0 when `_maxShares` is 0)
+   */
+  function _prepareExit(
+    address _owner
+  ) private returns (uint256 _maxShares, uint256 _total, uint256 _supply) {
+    Gated4626Storage storage $ = _getGated4626Storage();
+    address _portfolio = $.portfolio;
+    if (_portfolio == address(0)) {
+      if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
+      return (_unfrozenBalance(_owner), super.totalAssets(), totalSupply());
+    }
+    (bool _stopped, uint256 _counted, uint256 _shareSupply) = _countAndCheck($, IPortfolio(_portfolio));
+    if (_stopped) return (0, 0, 0);
+    _recordAccrual($, _counted, _shareSupply);
+    if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
+    _total = $.last;
+    _supply = _shareSupply;
+    _maxShares = _capToLiquid(_portfolio, _unfrozenBalance(_owner), _total, _supply);
+  }
+
+  /**
    * @notice Whether nothing can be deposited for a receiver: the policy refuses a mint to it, no price can be used, or
    *         the vault is exit-only
    * @param _receiver The receiver of the shares
@@ -344,7 +429,13 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   function _entryClosed(
     address _receiver
   ) private view returns (bool _closed) {
-    _closed = _mintProbe(_receiver) != Reasons.TRANSFER_OK || _dealingStopped() || _closedForGood();
+    if (_mintProbe(_receiver) != Reasons.TRANSFER_OK) return true;
+    Gated4626Storage storage $ = _getGated4626Storage();
+    address _portfolio = $.portfolio;
+    if (_portfolio == address(0)) return false;
+    if ($.exitOnly || _writtenOff(IPortfolio(_portfolio))) return true;
+    (bool _stopped, uint256 _counted,) = _countAndCheck($, IPortfolio(_portfolio));
+    _closed = _stopped || _fellTooFar(_counted, $.last);
   }
 
   /**
@@ -358,7 +449,97 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     if ($.exitOnly) return true;
     if (_portfolio == address(0)) return false;
     if (_writtenOff(IPortfolio(_portfolio))) return true;
-    (uint256 _counted,,,,) = _counting();
-    _closed = _fellTooFar(_counted);
+    (bool _stopped, uint256 _counted,) = _countAndCheck($, IPortfolio(_portfolio));
+    _closed = !_stopped && _fellTooFar(_counted, $.last);
+  }
+
+  /**
+   * @notice Computes `_owner`'s maximum redeemable shares and, when requested or needed for liquidity capping, the cached
+   *         total assets and supply
+   * @param _owner The share owner
+   * @param _needTotals True when the caller needs `_total` and `_supply` even with no portfolio plugged
+   * @return _maxShares The maximum redeemable shares
+   * @return _total The vault's total assets (0 when not needed or `_maxShares` is 0)
+   * @return _supply The vault's share supply (0 when not needed or `_maxShares` is 0)
+   */
+  function _maxExit(
+    address _owner,
+    bool _needTotals
+  ) private view returns (uint256 _maxShares, uint256 _total, uint256 _supply) {
+    if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
+    uint256 _unfrozen = _unfrozenBalance(_owner);
+    if (_unfrozen > 0) {
+      Gated4626Storage storage $ = _getGated4626Storage();
+      address _portfolio = $.portfolio;
+      if (_portfolio == address(0)) {
+        return _needTotals ? (_unfrozen, super.totalAssets(), totalSupply()) : (_unfrozen, 0, 0);
+      }
+      bool _stopped;
+      uint256 _counted;
+      (_stopped, _counted, _supply) = _countAndCheck($, IPortfolio(_portfolio));
+      if (_stopped) return (0, 0, 0);
+      _total = _netTotalAssets($, _counted, _supply);
+      _maxShares = _capToLiquid(_portfolio, _unfrozen, _total, _supply);
+    }
+  }
+
+  /**
+   * @notice Caps an unfrozen share balance to what a plugged portfolio can raise
+   * @param _portfolio The plugged portfolio
+   * @param _unfrozen The owner's unfrozen share balance
+   * @param _total The vault's total assets
+   * @param _supply The vault's share supply
+   * @return _capped The capped share amount
+   */
+  function _capToLiquid(
+    address _portfolio,
+    uint256 _unfrozen,
+    uint256 _total,
+    uint256 _supply
+  ) private view returns (uint256 _capped) {
+    _capped = _unfrozen;
+    if (_capped > 0) {
+      uint256 _liquid = IPortfolio(_portfolio).liquidAssets();
+      // Rounding the liquid assets down to shares would strand dust from a position that is wholly liquid.
+      if (_toAssets(_capped, _total, _supply, Math.Rounding.Floor) > _liquid) {
+        _capped = _toShares(_liquid, _total, _supply, Math.Rounding.Floor);
+      }
+    }
+  }
+
+  /**
+   * @notice Assets to shares at a counted value and supply: OpenZeppelin's `_convertToShares`, on figures the caller
+   *         has already read, so that a deposit or a withdrawal prices on the one count it made
+   * @param _assets The assets
+   * @param _total The total assets
+   * @param _supply The share supply
+   * @param _rounding The rounding
+   * @return _shares The shares
+   */
+  function _toShares(
+    uint256 _assets,
+    uint256 _total,
+    uint256 _supply,
+    Math.Rounding _rounding
+  ) private pure returns (uint256 _shares) {
+    _shares = Math.mulDiv(_assets, _supply + _VIRTUAL_SHARES, _total + 1, _rounding);
+  }
+
+  /**
+   * @notice Shares to assets at a counted value and supply: OpenZeppelin's `_convertToAssets`, on figures the caller
+   *         has already read
+   * @param _shares The shares
+   * @param _total The total assets
+   * @param _supply The share supply
+   * @param _rounding The rounding
+   * @return _assets The assets
+   */
+  function _toAssets(
+    uint256 _shares,
+    uint256 _total,
+    uint256 _supply,
+    Math.Rounding _rounding
+  ) private pure returns (uint256 _assets) {
+    _assets = Math.mulDiv(_shares, _total + 1, _supply + _VIRTUAL_SHARES, _rounding);
   }
 }

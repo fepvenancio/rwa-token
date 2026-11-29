@@ -46,7 +46,7 @@ contract ERC20CallValidator is IERC20CallValidator {
     // Only reads the selectors; this contract moves no tokens.
     // aderyn-ignore-next-line(unsafe-erc20-operation)
     if (_selector != IERC20.transfer.selector && _selector != IERC20.approve.selector) return false;
-    (address _to, uint256 _amount) = abi.decode(_data[4:], (address, uint256));
-    _allowed = _to == WHO && _amount <= MAX_PER_CALL;
+    (uint256 _rawTo, uint256 _amount) = abi.decode(_data[4:], (uint256, uint256));
+    _allowed = _rawTo == uint256(uint160(WHO)) && _amount <= MAX_PER_CALL;
   }
 }

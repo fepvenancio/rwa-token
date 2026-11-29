@@ -123,8 +123,10 @@ contract FeeModel is IFeeModel {
     (uint256 _due, bool _caughtUp) = _dueSinceTheMark(_before, _mark, _hurdled);
     if (_due <= _paidSince) return (0, _mark, false, _paidSince);
     _paid = Math.mulDiv(_due - _paidSince, _supply, _PRICE_SCALE);
-    uint256 _paidPerUnit = Math.mulDiv(_paid, _PRICE_SCALE, _supply);
-    // Inside a soft hurdle's catch-up the mark and its clock wait, and what is paid is carried.
+    // Inside a soft hurdle's catch-up, rounding up prevents `paidPerUnit` from truncating to zero when supply > 1e18
+    // while keeping it <= `_due - _paidSince`; once caught up, rounding down keeps `_newMark` at or above the net price.
+    uint256 _paidPerUnit =
+      Math.mulDiv(_paid, _PRICE_SCALE, _supply, _caughtUp ? Math.Rounding.Floor : Math.Rounding.Ceil);
     if (!_caughtUp) return (_paid, _mark, false, _paidSince + _paidPerUnit);
     // The price after what is actually paid, never below the hurdle: what is charged never exceeds what is above it. A
     // charge that rounds down stays in the price, and a mark below that would be charged on the next investor's principal.
