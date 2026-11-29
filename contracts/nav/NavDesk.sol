@@ -6,6 +6,7 @@ import {IERC20} from '@openzeppelin/contracts/token/ERC20/IERC20.sol';
 
 import {IERC4626} from '@openzeppelin/contracts/interfaces/IERC4626.sol';
 import {Math} from '@openzeppelin/contracts/utils/math/Math.sol';
+import {SafeCast} from '@openzeppelin/contracts/utils/math/SafeCast.sol';
 
 import {IFeeModel} from 'interfaces/IFeeModel.sol';
 import {IGated7540Vault} from 'interfaces/IGated7540Vault.sol';
@@ -20,6 +21,8 @@ import {IPortfolio} from 'interfaces/IPortfolio.sol';
  * @dev Immutable, one per vault
  */
 contract NavDesk is INavDesk {
+  using SafeCast for uint256;
+
   /// @inheritdoc INavDesk
   uint256 public constant MIN_COOLDOWN = 1 hours;
 
@@ -64,44 +67,44 @@ contract NavDesk is INavDesk {
   /// @inheritdoc INavDesk
   address public portfolio;
 
+  /// @notice The last cut-off
+  uint64 internal _cutoffAt;
+
+  /// @notice The redemption gate's level in basis points; zero is off
+  uint16 internal _redemptionGateBps;
+
   /// @inheritdoc INavDesk
   address public custodianAccount;
 
-  /// @inheritdoc INavDesk
-  uint256 public periodLength;
+  /// @notice The time between cut-offs
+  uint64 internal _periodSeconds;
 
-  /// @inheritdoc INavDesk
-  uint256 public cooldown;
+  /// @notice The time between a proposal and its execution
+  uint64 internal _cooldownSeconds;
 
-  /// @inheritdoc INavDesk
-  uint256 public maxReportAge;
+  /// @notice The oldest report that may execute
+  uint64 internal _maxReportAgeSeconds;
 
-  /// @inheritdoc INavDesk
-  uint256 public lastCutoff;
+  /// @notice When the mark last moved
+  uint64 internal _markMovedAt;
+
+  /// @notice When a fee was last charged
+  uint64 internal _lastFeeAt;
 
   /// @inheritdoc INavDesk
   address public feeModel;
-
-  /// @inheritdoc INavDesk
-  uint256 public mark;
-
-  /// @inheritdoc INavDesk
-  uint256 public markMovedAt;
-
-  /// @inheritdoc INavDesk
-  uint256 public paidSinceMark;
-
-  /// @inheritdoc INavDesk
-  uint256 public lastFeeAt;
-
-  /// @inheritdoc INavDesk
-  uint256 public redemptionGate;
 
   /// @notice Whether `adopt` has run
   bool internal _adopted;
 
   /// @notice When `adopt` took the old desk's fee clock; a first plug in that block keeps it
   uint64 internal _feeClockAdoptedAt;
+
+  /// @inheritdoc INavDesk
+  uint256 public mark;
+
+  /// @inheritdoc INavDesk
+  uint256 public paidSinceMark;
 
   /// @notice The proposal on the table
   Proposal internal _proposal;
@@ -124,7 +127,7 @@ contract NavDesk is INavDesk {
     if (_vault == address(0)) revert NavDesk_ZeroValue();
     VAULT = _vault;
     _setSettings(address(0), _custodianAccount, _periodLength, _cooldown, _maxReportAge);
-    lastCutoff = block.timestamp;
+    _cutoffAt = uint64(block.timestamp);
   }
 
   /// @inheritdoc INavDesk
@@ -174,11 +177,11 @@ contract NavDesk is INavDesk {
         if (mark == 0) {
           // aderyn-ignore-next-line(reentrancy-state-change)
           mark = Math.max(IERC4626(VAULT).convertToAssets(_PRICE_SCALE), _PAR_MARK);
-          markMovedAt = block.timestamp;
+          _markMovedAt = uint64(block.timestamp);
         }
         // In the batch that adopts, the clock taken from the old desk runs on from its last fee. Any other first plug
         // starts it, as no fee was due while no model was plugged.
-        if (_feeClockAdoptedAt != block.timestamp) lastFeeAt = block.timestamp;
+        if (_feeClockAdoptedAt != block.timestamp) _lastFeeAt = uint64(block.timestamp);
       }
     }
     feeModel = _feeModel;
@@ -187,8 +190,8 @@ contract NavDesk is INavDesk {
 
   /// @inheritdoc INavDesk
   function closePeriod() external {
-    if (block.timestamp < lastCutoff + periodLength) revert NavDesk_PeriodNotOver();
-    lastCutoff = block.timestamp;
+    if (block.timestamp < uint256(_cutoffAt) + _periodSeconds) revert NavDesk_PeriodNotOver();
+    _cutoffAt = uint64(block.timestamp);
     emit CutOff(block.timestamp);
     IGated7540Vault(VAULT).closePeriod();
   }
@@ -202,7 +205,7 @@ contract NavDesk is INavDesk {
   ) external {
     _onlyRole(REPORTER_ROLE);
     if (_proposal.period != 0) revert NavDesk_ProposalPending();
-    if (_asOf < lastCutoff || _asOf > block.timestamp) revert NavDesk_ReportOutOfWindow();
+    if (_asOf < _cutoffAt || _asOf > block.timestamp) revert NavDesk_ReportOutOfWindow();
     // Filled in below, a field at a time.
     // slither-disable-next-line uninitialized-local
     Proposal memory _p;
@@ -258,8 +261,8 @@ contract NavDesk is INavDesk {
     if (_p.period == 0) revert NavDesk_NoProposal();
     // slither-disable-next-line incorrect-equality
     if (_p.acceptedAt == 0) revert NavDesk_AcceptanceWrong();
-    if (block.timestamp < _p.proposedAt + cooldown) revert NavDesk_TooEarly();
-    if (block.timestamp > _p.asOf + maxReportAge) revert NavDesk_StaleReport();
+    if (block.timestamp < uint256(_p.proposedAt) + _cooldownSeconds) revert NavDesk_TooEarly();
+    if (block.timestamp > uint256(_p.asOf) + _maxReportAgeSeconds) revert NavDesk_StaleReport();
     // The supply says nothing about which period is closed.
     // slither-disable-next-line unused-return
     (uint64 _closed,) = _closedPeriod();
@@ -269,9 +272,9 @@ contract NavDesk is INavDesk {
     // With no model it froze no fee state, and a first plug since then must keep its own. A model always names a recipient.
     if (_p.feeRecipient != address(0)) {
       mark = _p.mark;
-      markMovedAt = _p.markMovedAt;
+      _markMovedAt = _p.markMovedAt.toUint64();
       paidSinceMark = _p.paidSinceMark;
-      lastFeeAt = _p.proposedAt;
+      _lastFeeAt = _p.proposedAt;
     }
     emit ProposalExecuted(_hash, _p.period);
     IGated7540Vault(VAULT).settlePeriod(_p.nav, _p.fee, _p.cash, _p.feeRecipient, _p.redeemLimit);
@@ -312,14 +315,14 @@ contract NavDesk is INavDesk {
     }
     _adopted = true;
     // aderyn-ignore-next-line(reentrancy-state-change)
-    lastCutoff = _old.lastCutoff();
+    _cutoffAt = _old.lastCutoff().toUint64();
     // A desk that never charged has no mark to pass on, and a plug made here must keep its own.
     // aderyn-ignore-next-line(reentrancy-state-change)
     uint256 _oldMark = _old.mark();
     if (_oldMark != 0) {
       mark = _oldMark;
       // aderyn-ignore-next-line(reentrancy-state-change)
-      markMovedAt = _old.markMovedAt();
+      _markMovedAt = _old.markMovedAt().toUint64();
       // aderyn-ignore-next-line(reentrancy-state-change)
       paidSinceMark = _old.paidSinceMark();
     }
@@ -327,13 +330,48 @@ contract NavDesk is INavDesk {
     // aderyn-ignore-next-line(reentrancy-state-change)
     if (_old.feeModel() != address(0)) {
       // aderyn-ignore-next-line(reentrancy-state-change)
-      lastFeeAt = _old.lastFeeAt();
+      _lastFeeAt = _old.lastFeeAt().toUint64();
       _feeClockAdoptedAt = uint64(block.timestamp);
     }
     // A replacement that forgot the level would lift the gate without anyone deciding to.
     // aderyn-ignore-next-line(reentrancy-state-change)
     _setRedemptionGate(_old.redemptionGate());
     emit DeskAdopted(_oldDesk);
+  }
+
+  /// @inheritdoc INavDesk
+  function periodLength() external view returns (uint256 _length) {
+    _length = _periodSeconds;
+  }
+
+  /// @inheritdoc INavDesk
+  function cooldown() external view returns (uint256 _cooldownTime) {
+    _cooldownTime = _cooldownSeconds;
+  }
+
+  /// @inheritdoc INavDesk
+  function maxReportAge() external view returns (uint256 _age) {
+    _age = _maxReportAgeSeconds;
+  }
+
+  /// @inheritdoc INavDesk
+  function redemptionGate() external view returns (uint256 _gateBps) {
+    _gateBps = _redemptionGateBps;
+  }
+
+  /// @inheritdoc INavDesk
+  function markMovedAt() external view returns (uint256 _at) {
+    _at = _markMovedAt;
+  }
+
+  /// @inheritdoc INavDesk
+  function lastFeeAt() external view returns (uint256 _at) {
+    _at = _lastFeeAt;
+  }
+
+  /// @inheritdoc INavDesk
+  function lastCutoff() external view returns (uint256 _cutoff) {
+    _cutoff = _cutoffAt;
   }
 
   /// @inheritdoc INavDesk
@@ -390,9 +428,9 @@ contract NavDesk is INavDesk {
     portfolio = _portfolio;
     // aderyn-ignore-next-line(state-no-address-check)
     custodianAccount = _custodianAccount;
-    periodLength = _periodLength;
-    cooldown = _cooldown;
-    maxReportAge = _maxReportAge;
+    _periodSeconds = _periodLength.toUint64();
+    _cooldownSeconds = _cooldown.toUint64();
+    _maxReportAgeSeconds = _maxReportAge.toUint64();
     emit SettingsChanged(_portfolio, _custodianAccount, _periodLength, _cooldown, _maxReportAge);
   }
 
@@ -404,7 +442,7 @@ contract NavDesk is INavDesk {
     uint256 _gateBps
   ) private {
     if (_gateBps > _BPS) revert NavDesk_InvalidGate(_gateBps);
-    redemptionGate = _gateBps;
+    _redemptionGateBps = _gateBps.toUint16();
     emit RedemptionGateSet(_gateBps);
   }
 
@@ -449,7 +487,7 @@ contract NavDesk is INavDesk {
     uint256 _nav,
     uint256 _supply
   ) private view returns (uint256 _limit) {
-    uint256 _gate = redemptionGate;
+    uint256 _gate = _redemptionGateBps;
     if (_gate == 0) return type(uint256).max;
     // Of the book, only what the deposits paid is wanted.
     // slither-disable-next-line unused-return
@@ -490,14 +528,15 @@ contract NavDesk is INavDesk {
   ) private view {
     // With no shares, as `propose` counts them, the mark starts at the price they strike, and both clocks restart, so
     // the first investors do not pay for time before they arrived.
+    uint256 _movedAt = _markMovedAt;
     _p.mark = _supply < _VIRTUAL_SHARES ? _PAR_MARK : mark;
-    _p.markMovedAt = _supply < _VIRTUAL_SHARES ? block.timestamp : markMovedAt;
+    _p.markMovedAt = _supply < _VIRTUAL_SHARES ? block.timestamp : _movedAt;
     _p.paidSinceMark = _supply < _VIRTUAL_SHARES ? 0 : paidSinceMark;
     address _feeModel = feeModel;
     if (_feeModel == address(0)) return;
     bool _moved;
     (_p.fee, _p.mark, _moved, _p.paidSinceMark) = IFeeModel(_feeModel)
-      .quote(_gross, _supply, _p.mark, block.timestamp - markMovedAt, block.timestamp - lastFeeAt, _p.paidSinceMark);
+      .quote(_gross, _supply, _p.mark, block.timestamp - _movedAt, block.timestamp - _lastFeeAt, _p.paidSinceMark);
     if (_moved) _p.markMovedAt = block.timestamp;
     _p.feeRecipient = IFeeModel(_feeModel).RECIPIENT();
   }
@@ -509,7 +548,9 @@ contract NavDesk is INavDesk {
     // The unclaimed shares say nothing about whether a period is stuck.
     // slither-disable-next-line unused-return
     (uint64 _open, uint64 _settled,) = IGated7540Vault(VAULT).dealingState();
-    if (_settled + 1 == _open || block.timestamp <= lastCutoff + maxReportAge) revert NavDesk_NotStuck();
+    if (_settled + 1 == _open || block.timestamp <= uint256(_cutoffAt) + _maxReportAgeSeconds) {
+      revert NavDesk_NotStuck();
+    }
   }
 
   /**

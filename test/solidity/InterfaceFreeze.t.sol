@@ -258,6 +258,9 @@ contract InterfaceFreezeTest is Test {
     assertEq(IGated4626Vault.Accrued.selector, 0xe0c50b11a6cc6d75470f28bd76d20c8d223c626324486a273eefadf6c6e973a7);
     assertEq(IGated4626Vault.FeeModelSet.selector, 0x57e1682cf9947a26bcd0a26e75237738985e93b1cb7b5cff920f48b9e72b0eb7);
     assertEq(IGated4626Vault.FeesCollected.selector, 0x9dc46f23cfb5ddcad0ae7ea2be38d47fec07bb9382ec7e564efc69e036dd66ce);
+    assertEq(
+      IGated4626Vault.FeesWrittenOff.selector, 0xea087868a1e4a93f176393a66314ad7aa28ef6c68c46aff2a51cfd4356e9db1a
+    );
     assertEq(IGated4626Vault.MaxRateSet.selector, 0x08ee7b4c9309523d0db8e9554983c42a2b594b0a05a721d6237edb07bec7dab3);
     assertEq(IGated4626Vault.PortfolioSet.selector, 0x0d5636196773d6bc83dfcd7e1aadeb530723d82fce181c4a3680a0bcfe0b2f0f);
     assertEq(ISupplyCapRule.SupplyCapSet.selector, 0xf8ee54017f503850b1efbe5e44529540dc62ae2a9b329417770fb104e87dacaa);

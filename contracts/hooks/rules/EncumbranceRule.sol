@@ -42,9 +42,12 @@ contract EncumbranceRule is BaseRule, IEncumbranceRule {
     // Compares a pledged total with zero: a sender with no lien is not judged.
     // slither-disable-next-line incorrect-equality
     if (_pledged == 0) return Reasons.TRANSFER_OK;
-    // An EXECUTED context carries more words after the two balances; the decoder reads the first two.
-    (uint256 _fromBalance,) = abi.decode(_ctx.data, (uint256, uint256));
-    if (_ctx.amount > _fromBalance || _fromBalance - _ctx.amount < _pledged) return Reasons.ENCUMBERED;
+    // The sender's pre-transfer balance is the first word of `data`.
+    uint256 _fromBalance = abi.decode(_ctx.data, (uint256));
+    if (_ctx.amount > _fromBalance) return Reasons.ENCUMBERED;
+    unchecked {
+      if (_fromBalance - _ctx.amount < _pledged) return Reasons.ENCUMBERED;
+    }
     _reason = Reasons.TRANSFER_OK;
   }
 

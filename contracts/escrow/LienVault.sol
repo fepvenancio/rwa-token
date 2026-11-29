@@ -51,8 +51,8 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
     uint256 _lienId,
     uint256 _amount
   ) external nonReentrant {
-    Lien storage _lien = _open(_lienId);
-    if (msg.sender != _lien.pledgor) revert LienVault_Unauthorized(msg.sender);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
+    if (msg.sender != _pledgor) revert LienVault_Unauthorized(msg.sender);
     if (_amount == 0) revert LienVault_InvalidValue();
     _lien.amount += _amount;
     emit LienIncreased(_lienId, _amount);
@@ -64,10 +64,10 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
     uint256 _lienId,
     uint256 _amount
   ) external nonReentrant {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienVault_Unauthorized(msg.sender);
-    (address _token, address _pledgor) = (_lien.token, _lien.pledgor);
-    _lower(_lienId, _lien, _amount);
+    address _token = _lien.token;
+    _lower(_lienId, _lien, _token, _pledgor, _amount);
     emit LienReleased(_lienId, _amount);
     IERC20(_token).safeTransfer(_pledgor, _amount);
   }
@@ -77,10 +77,10 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
     uint256 _lienId,
     uint256 _amount
   ) external nonReentrant {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienVault_Unauthorized(msg.sender);
     address _token = _lien.token;
-    _lower(_lienId, _lien, _amount);
+    _lower(_lienId, _lien, _token, _pledgor, _amount);
     emit LienSeized(_lienId, msg.sender, _amount);
     IERC20(_token).safeTransfer(msg.sender, _amount);
   }
@@ -90,7 +90,7 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
     uint256 _lienId,
     address _newBeneficiary
   ) external nonReentrant {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien,) = _open(_lienId);
     if (msg.sender != _lien.beneficiary) revert LienVault_Unauthorized(msg.sender);
     _checkAccount(_newBeneficiary);
     _lien.beneficiary = _newBeneficiary;
@@ -102,12 +102,14 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
     uint256 _lienId,
     address _to
   ) external nonReentrant {
-    Lien storage _lien = _open(_lienId);
+    (Lien storage _lien, address _pledgor) = _open(_lienId);
     (address _token, uint256 _amount) = (_lien.token, _lien.amount);
     // The token is asked who its agent is, as the other legos ask their vault. A token with no such role reverts here.
     if (!IAccessControl(_token).hasRole(AGENT_ROLE, msg.sender)) revert LienVault_Unauthorized(msg.sender);
     _checkAccount(_to);
-    _lower(_lienId, _lien, _amount);
+    pledgedOf[_token][_pledgor] -= _amount;
+    totalPledged[_token] -= _amount;
+    delete _liens[_lienId];
     emit LienRecovered(_lienId, _to, _amount, msg.sender);
     IERC20(_token).safeTransfer(_to, _amount);
   }
@@ -140,32 +142,43 @@ contract LienVault is ILienVault, ReentrancyGuardTransient {
    * @notice Takes an amount off a lien and off the sums, and closes a lien that holds nothing
    * @param _lienId The lien
    * @param _lien The lien, in storage
+   * @param _token The lien's token
+   * @param _pledgor The lien's pledgor
    * @param _amount The amount, not zero and not above what the lien holds
    */
   function _lower(
     uint256 _lienId,
     Lien storage _lien,
+    address _token,
+    address _pledgor,
     uint256 _amount
   ) internal {
     if (_amount == 0) revert LienVault_InvalidValue();
     uint256 _held = _lien.amount;
     if (_amount > _held) revert LienVault_ExceedsLien(_lienId, _amount, _held);
-    pledgedOf[_lien.token][_lien.pledgor] -= _amount;
-    totalPledged[_lien.token] -= _amount;
-    if (_amount == _held) delete _liens[_lienId];
-    else _lien.amount = _held - _amount;
+    pledgedOf[_token][_pledgor] -= _amount;
+    totalPledged[_token] -= _amount;
+    if (_amount == _held) {
+      delete _liens[_lienId];
+    } else {
+      unchecked {
+        _lien.amount = _held - _amount;
+      }
+    }
   }
 
   /**
    * @notice A lien that exists and holds something, or a revert
    * @param _lienId The lien
    * @return _lien It, in storage
+   * @return _pledgor Its pledgor
    */
   function _open(
     uint256 _lienId
-  ) internal view returns (Lien storage _lien) {
+  ) internal view returns (Lien storage _lien, address _pledgor) {
     _lien = _liens[_lienId];
-    if (_lien.pledgor == address(0)) revert LienVault_NoLien(_lienId);
+    _pledgor = _lien.pledgor;
+    if (_pledgor == address(0)) revert LienVault_NoLien(_lienId);
   }
 
   /**

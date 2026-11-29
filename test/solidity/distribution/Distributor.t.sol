@@ -469,6 +469,146 @@ contract Distributor_ClaimBatch is DistributorTest {
 }
 
 /// @notice A hundred holders paid in one transaction
+/// @notice An asset that looks at the distributor's books from inside a payment, and can claim from inside one
+contract DistributorWatchingAsset is ERC20 {
+  Distributor public distributor;
+  uint256 public watched;
+  mapping(address _holder => bool _seen) public sawClaimed;
+  mapping(address _holder => uint256 _claimed) public sawTotal;
+
+  // What it claims from inside the payment to `nestedDuring`, once
+  address public nestedDuring;
+  uint256 public nestedId;
+  address public nestedHolder;
+  uint256 public nestedAmount;
+  bytes32[] public nestedProof;
+
+  constructor() ERC20('Watching', 'WCH') {}
+
+  function mint(
+    address _to,
+    uint256 _amount
+  ) external {
+    _mint(_to, _amount);
+  }
+
+  function watch(
+    Distributor _distributor,
+    uint256 _id
+  ) external {
+    (distributor, watched) = (_distributor, _id);
+  }
+
+  function nest(
+    address _during,
+    uint256 _id,
+    address _holder,
+    uint256 _amount,
+    bytes32[] calldata _proof
+  ) external {
+    (nestedDuring, nestedId, nestedHolder, nestedAmount, nestedProof) = (_during, _id, _holder, _amount, _proof);
+  }
+
+  function _update(
+    address _from,
+    address _to,
+    uint256 _value
+  ) internal override {
+    super._update(_from, _to, _value);
+    if (_from != address(distributor) || address(distributor) == address(0)) return;
+    sawClaimed[_to] = distributor.hasClaimed(watched, _to);
+    sawTotal[_to] = distributor.distributionOf(watched).claimed;
+    if (_to == nestedDuring) {
+      nestedDuring = address(0);
+      distributor.claim(nestedId, nestedHolder, nestedAmount, nestedProof);
+    }
+  }
+}
+
+/// @notice What an asset sees and can do from inside a payment: the books are written before it is called
+contract Distributor_InsideAPayment is DistributorTest {
+  DistributorWatchingAsset internal _watching;
+  uint256 internal _id;
+  uint256 internal _other;
+
+  function setUp() public override {
+    super.setUp();
+    _watching = new DistributorWatchingAsset();
+    _watching.mint(_funder, 10 * _TOTAL);
+    vm.prank(_funder);
+    _watching.approve(address(_distributor), type(uint256).max);
+    _id = _fund();
+    _other = _fund();
+    _watching.watch(_distributor, _id);
+  }
+
+  function _fund() internal returns (uint256 _made) {
+    vm.prank(_maker);
+    _made = _distributor.propose(_root, IERC20(address(_watching)), _TOTAL, _EXPIRY, _funder);
+    vm.prank(_checker);
+    _distributor.approve(_made);
+  }
+
+  function _batch() internal returns (uint256 _paid) {
+    address[] memory _holders = new address[](2);
+    uint256[] memory _amounts = new uint256[](2);
+    bytes32[][] memory _proofs = new bytes32[][](2);
+    (_holders[0], _amounts[0], _proofs[0]) = (_alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+    (_holders[1], _amounts[1], _proofs[1]) = (_bob, _BOB_SHARE, _proof(_leaf(_alice, _ALICE_SHARE)));
+    vm.prank(_stranger);
+    _paid = _distributor.claimBatch(_id, _holders, _amounts, _proofs);
+  }
+
+  function test_DuringAClaimTheBooksAlreadyShowIt() external {
+    _distributor.claim(_id, _alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+    assertTrue(_watching.sawClaimed(_alice));
+    assertEq(_watching.sawTotal(_alice), _ALICE_SHARE);
+  }
+
+  function test_DuringEachPaymentOfABatchTheBooksAlreadyShowIt() external {
+    assertEq(_batch(), 2);
+    assertTrue(_watching.sawClaimed(_alice), 'alice, during her payment');
+    assertEq(_watching.sawTotal(_alice), _ALICE_SHARE, 'the total, during the first payment');
+    assertTrue(_watching.sawClaimed(_bob), 'bob, during his payment');
+    assertEq(_watching.sawTotal(_bob), _TOTAL, 'the total, during the second payment');
+  }
+
+  /// @dev A claim of another distribution from inside a payment goes through, as it would from outside
+  function test_AClaimOfAnotherDistributionFromInsideAPaymentIsPaid() external {
+    _watching.nest(_alice, _other, _alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+    assertEq(_batch(), 2);
+    assertEq(_watching.balanceOf(_alice), 2 * _ALICE_SHARE);
+    assertTrue(_distributor.hasClaimed(_other, _alice));
+    assertEq(_distributor.distributionOf(_other).claimed, _ALICE_SHARE);
+    assertEq(_distributor.distributionOf(_id).claimed, _TOTAL);
+  }
+
+  /// @dev A later row's holder claims from inside an earlier row's payment: it is paid once, the batch passes over
+  ///      its row, and the total is what was paid
+  function test_ALaterRowsHolderThatClaimsFromInsideAnEarlierPaymentIsPaidOnce() external {
+    _watching.nest(_alice, _id, _bob, _BOB_SHARE, _proof(_leaf(_alice, _ALICE_SHARE)));
+    vm.expectEmit(address(_distributor));
+    emit IDistributor.DistributionClaimSkipped(_id, _bob, IDistributor.ClaimSkip.ALREADY_CLAIMED);
+    assertEq(_batch(), 1);
+    assertEq(_watching.balanceOf(_alice), _ALICE_SHARE);
+    assertEq(_watching.balanceOf(_bob), _BOB_SHARE);
+    assertEq(_distributor.distributionOf(_id).claimed, _TOTAL);
+    assertEq(_watching.balanceOf(address(_distributor)), _TOTAL, 'the other distribution, untouched');
+  }
+
+  /// @dev The holder being paid claims its own row again from inside its payment: the claim is refused, so the
+  ///      payment fails, the row is passed over and nothing of it stands
+  function test_AHolderThatClaimsItsOwnRowAgainFromInsideItsPaymentIsNotPaidTwice() external {
+    _watching.nest(_alice, _id, _alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+    vm.expectEmit(address(_distributor));
+    emit IDistributor.DistributionClaimSkipped(_id, _alice, IDistributor.ClaimSkip.PAYMENT_FAILED);
+    assertEq(_batch(), 1);
+    assertEq(_watching.balanceOf(_alice), 0);
+    assertFalse(_distributor.hasClaimed(_id, _alice));
+    assertEq(_distributor.distributionOf(_id).claimed, _BOB_SHARE);
+  }
+}
+
 contract Distributor_ClaimBatchOfAHundred is DistributorTest {
   uint256 internal constant _HOLDERS = 100;
 

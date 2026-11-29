@@ -325,6 +325,46 @@ contract FeeModel_RoundedCharges is FeeModelTest {
     assertEq(_newMark, uint256(7e18) / 3e6 - uint256(1e18) / 3e6);
     assertTrue(_moved);
   }
+
+  /// @dev The limit that follows from the test above: a fee is charged in whole units of the asset, and what one count
+  ///      rounds off is not charged by a later one, because the mark has moved. A vault small enough, counted often
+  ///      enough, pays less performance fee than one count would take, down to none. Leaving the mark instead would
+  ///      charge the gain to whoever holds the shares when it adds up, an investor who came after it included
+  function test_TheLimit_GainsCountedOneUnitAtATimePayNoFee() external {
+    FeeModel _m = _model(0, 2000, 0, false);
+    // 1,000 shares of a 6-decimal asset at par, gaining 1,000 raw units.
+    uint256 _supply = 1e15;
+    uint256 _gross = 1e9;
+    uint256 _mark = 1e12;
+    (uint256 _once,,,) = _m.quote(_gross + 1000, _supply, _mark, 0, 0, 0);
+    assertEq(_once, 200);
+
+    uint256 _trickled;
+    for (uint256 _i; _i < 1000; ++_i) {
+      _gross += 1;
+      uint256 _fee;
+      (_fee, _mark,,) = _m.quote(_gross, _supply, _mark, 0, 0, 0);
+      _gross -= _fee;
+      _trickled += _fee;
+    }
+    assertEq(_trickled, 0);
+    assertEq(_mark, 1e12 + 1e6);
+  }
+
+  /// @dev Inside a soft hurdle's catch-up when supply > 1e18 and not a multiple of 1e18, `_paidPerUnit` must not round
+  ///      down to zero and lose track of what was already paid
+  function test_SoftHurdleCatchUpTracksPaidPerUnitAbovePriceScale() external {
+    FeeModel _m = _model(0, 2000, 1000, true);
+    uint256 _supply = 1e30 + 6e17;
+    // Exactly 1 price unit above the 10% hurdle (1.1e12 * _supply / 1e18 + 1e12 + 1).
+    uint256 _gross = 1_100_000_000_001_660_000_000_001;
+    (uint256 _fee1, uint256 _mark1, bool _moved1, uint256 _paid1) = _m.quote(_gross, _supply, 1e12, _YEAR, 0, 0);
+    assertEq(_fee1, 1e12);
+    assertEq(_paid1, 1);
+    assertFalse(_moved1);
+    (uint256 _fee2,,,) = _m.quote(_gross - _fee1, _supply, _mark1, _YEAR, 0, _paid1);
+    assertEq(_fee2, 0);
+  }
 }
 
 contract FeeModel_Properties is FeeModelTest {

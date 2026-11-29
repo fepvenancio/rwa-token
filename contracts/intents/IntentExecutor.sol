@@ -73,13 +73,17 @@ contract IntentExecutor is AccessControl, Pausable, IIntentExecutor, IIntentExec
     _intentHashes = new bytes32[](_length);
     // Batches are atomic by design: the first failing intent reverts the batch with its index.
     // aderyn-ignore-next-line(require-revert-in-loop)
-    for (uint256 _i; _i < _length; ++_i) {
-      if (_statesConsideration(_intents[_i])) revert IntentExecutor_ConsiderationNotSupported(_i);
+    for (uint256 _i; _i < _length;) {
+      ITransferIntent.TransferIntent calldata _intent = _intents[_i];
+      if (_statesConsideration(_intent)) revert IntentExecutor_ConsiderationNotSupported(_i);
       // Any failure reverts the whole batch, naming the failing index and carrying the token's reason.
-      try ITransferIntent(_token).executeTransfer(_intents[_i], _sigs[_i]) returns (bytes32 _intentHash) {
+      try ITransferIntent(_token).executeTransfer(_intent, _sigs[_i]) returns (bytes32 _intentHash) {
         _intentHashes[_i] = _intentHash;
       } catch (bytes memory _reason) {
         revert IntentExecutor_BatchItemFailed(_i, _reason);
+      }
+      unchecked {
+        ++_i;
       }
     }
   }

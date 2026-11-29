@@ -46,9 +46,8 @@ abstract contract GatedVaultBase is PolicyGatedERC20Upgradeable, IGatedVaultBase
   function _enforcementProbe(
     address _account
   ) internal view returns (bytes32 _reason) {
-    _reason = _check(
-      _context(address(0), _account, 0, _msgSender(), IERC8473Policy.TransferKind.FORCED, bytes32(0), 0), _policy()
-    );
+    _reason =
+      _checkTransfer(address(0), _account, 0, _msgSender(), IERC8473Policy.TransferKind.FORCED, bytes32(0), 0, true);
   }
 
   /**

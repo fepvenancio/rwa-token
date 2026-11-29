@@ -287,6 +287,111 @@ contract ComplianceHookUnit_SetRules is ComplianceHookUnitTest {
     _assertAfterReaches(_token, _b, 1);
   }
 
+  /// @dev The policy is asked for before anything is stored, also when the new list adds no rule
+  function test_ACallerThatCannotNameItsPolicyCannotSetItsOwnRules() external {
+    address _nobody = makeAddr('nobody');
+    vm.expectRevert();
+    vm.prank(_nobody);
+    _hook.setRules(_nobody, _none());
+    assertEq(_hook.ruleCount(_nobody), 0);
+
+    IComplianceRule _a = _newRule('a', false);
+    _install(_two(_a, _newRule('b', false)));
+    vm.mockCallRevert(_token, abi.encodeCall(IERC8473.policy, ()), 'no policy');
+    vm.expectRevert('no policy');
+    vm.prank(_tokenAdmin);
+    _hook.setRules(_token, _one(_a));
+    assertEq(_hook.ruleCount(_token), 2);
+  }
+
+  /// @dev A list of the cap, then of one, then of the cap again with other rules, then of none: at each step the hook
+  ///      holds exactly the list it was given, in order, and asks no rule of an earlier list
+  function test_WhenAListShrinksAndGrows_NoRuleOfAnEarlierListIsHeldOrAsked() external {
+    IComplianceRule[] memory _first = _many('first', 16);
+    IComplianceRule[] memory _second = _many('second', 16);
+    _install(_first);
+    _assertHolds(_first);
+
+    _install(_one(_second[0]));
+    _assertHolds(_one(_second[0]));
+    _assertNotAsked(_first);
+
+    _install(_second);
+    _assertHolds(_second);
+    _assertNotAsked(_first);
+
+    _install(_none());
+    assertEq(_hook.ruleCount(_token), 0);
+    assertEq(_hook.rules(_token).length, 0);
+    _assertNotAsked(_second);
+
+    // The first place and the last, after an empty list.
+    _install(_two(_first[15], _first[0]));
+    _assertHolds(_two(_first[15], _first[0]));
+  }
+
+  /// @dev The rule in the last place of a full list is asked after the transfer, and the fifteen before it are not
+  function test_TheLastOfSixteenRulesIsReachedAfterATransfer() external {
+    IComplianceRule[] memory _list = _many('quiet', 16);
+    IComplianceRule _last = _newRule('loud', true);
+    _list[15] = _last;
+    _install(_list);
+    for (uint256 _i; _i < 15; ++_i) {
+      vm.expectCall(address(_list[_i]), abi.encodeWithSelector(IComplianceRule.after_.selector), 0);
+    }
+    _assertAfterReaches(_token, _last, 1);
+  }
+
+  function _many(
+    string memory _prefix,
+    uint256 _count
+  ) internal returns (IComplianceRule[] memory _list) {
+    _list = new IComplianceRule[](_count);
+    for (uint256 _i; _i < _count; ++_i) {
+      _list[_i] = _newRule(string.concat(_prefix, vm.toString(_i)), false);
+      _mockCheck(_list[_i], Reasons.TRANSFER_OK);
+    }
+  }
+
+  /// @dev The hook's list is exactly `_list`, and a check asks its rules in order: each rule's refusal is the answer
+  ///      when the rules before it accept, whatever the rule after it says
+  function _assertHolds(
+    IComplianceRule[] memory _list
+  ) internal {
+    IComplianceRule[] memory _held = _hook.rules(_token);
+    assertEq(_held.length, _list.length, 'length');
+    assertEq(_hook.ruleCount(_token), _list.length, 'count');
+    assertEq(_hook.checkTransfer(_ctx()), Reasons.TRANSFER_OK);
+    for (uint256 _i; _i < _list.length; ++_i) {
+      assertEq(address(_held[_i]), address(_list[_i]), 'order');
+      bytes32 _own = keccak256(abi.encode('refusal', _i));
+      _mockCheck(_list[_i], _own);
+      if (_i + 1 < _list.length) _mockCheck(_list[_i + 1], Reasons.PAUSED);
+      assertEq(_hook.checkTransfer(_ctx()), _own, 'asked in order');
+      _mockCheck(_list[_i], Reasons.TRANSFER_OK);
+      if (_i + 1 < _list.length) _mockCheck(_list[_i + 1], Reasons.TRANSFER_OK);
+    }
+  }
+
+  /// @dev A rule of `_list` that the hook no longer holds would refuse, and the check still passes: it is not asked
+  function _assertNotAsked(
+    IComplianceRule[] memory _list
+  ) internal {
+    IComplianceRule[] memory _held = _hook.rules(_token);
+    for (uint256 _i; _i < _list.length; ++_i) {
+      bool _stillHeld;
+      for (uint256 _j; _j < _held.length; ++_j) {
+        if (_held[_j] == _list[_i]) _stillHeld = true;
+      }
+      if (!_stillHeld) _mockCheck(_list[_i], Reasons.PAUSED);
+    }
+    bytes32 _expected = _held.length == 0 ? Reasons.NO_RULES : Reasons.TRANSFER_OK;
+    assertEq(_hook.checkTransfer(_ctx()), _expected, 'a dropped rule was asked');
+    for (uint256 _i; _i < _list.length; ++_i) {
+      _mockCheck(_list[_i], Reasons.TRANSFER_OK);
+    }
+  }
+
   function test_WhenReplaced_ItDropsThePreviousSet() external {
     IComplianceRule _a = _newRule('a', true);
     _install(_two(_a, _newRule('b', false)));

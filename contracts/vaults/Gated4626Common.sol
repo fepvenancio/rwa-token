@@ -88,16 +88,41 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   /// @notice Brings the counted value up to date and charges any fee; does nothing with no portfolio or no usable price
   function _accrue() internal {
     Gated4626Storage storage $ = _getGated4626Storage();
-    if ($.portfolio == address(0) || _dealingStopped()) return;
-    (uint256 _counted, uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) = _counting();
-    if (!$.exitOnly && _fellTooFar(_counted)) {
-      $.exitOnly = true;
-      emit IGated4626Vault.DepositsClosed(_counted, $.last);
+    address _portfolio = $.portfolio;
+    if (_portfolio == address(0)) return;
+    (bool _stopped, uint256 _counted, uint256 _supply) = _countAndCheck($, IPortfolio(_portfolio));
+    if (!_stopped) _recordAccrual($, _counted, _supply);
+  }
+
+  /**
+   * @notice Records a count, closes deposits if the value fell by more than half, and charges any fee due
+   * @param $ The vault's storage
+   * @param _counted The value counted before the fee
+   * @param _supply The current share supply
+   */
+  function _recordAccrual(
+    Gated4626Storage storage $,
+    uint256 _counted,
+    uint256 _supply
+  ) internal {
+    {
+      uint256 _last = $.last;
+      if (!$.exitOnly && _fellTooFar(_counted, _last)) {
+        $.exitOnly = true;
+        emit IGated4626Vault.DepositsClosed(_counted, _last);
+      }
     }
+    address _feeModel = $.feeModel;
+    if (_feeModel == address(0)) {
+      $.last = _counted;
+      $.lastAt = uint64(block.timestamp);
+      emit IGated4626Vault.Accrued(_counted, 0);
+      return;
+    }
+    (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) = _quoteFee($, _feeModel, _counted, _supply);
     $.last = _counted - _fee;
     $.lastAt = uint64(block.timestamp);
     emit IGated4626Vault.Accrued(_counted, _fee);
-    if ($.feeModel == address(0)) return;
     $.feesOwed += _fee;
     $.mark = _newMark;
     $.paidSinceMark = _paidSince;
@@ -106,43 +131,77 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   }
 
   /**
-   * @notice The value to count now, and the fee due on it
-   * @return _counted The value: the priced value net of fees owed, up to the rate limit; the last counted while no price;
-   *         zero with no shares, or fewer share units than `_VIRTUAL_SHARES`
+   * @notice Reads the portfolio once to check whether dealing is stopped and compute the value to count before fees
+   * @dev Dealing stops when the price is not fresh, or when the value net of fees reads nothing although holders with
+   *      at least `_VIRTUAL_SHARES` have a value counted (matching `Gated4626Adapter._targetDeals`). With no shares,
+   *      or fewer share units than `_VIRTUAL_SHARES`, nothing is anyone's: `_counted` is zero so the next investor
+   *      buys at par. When no price is fresh, `_counted` is the last counted value
+   * @param $ The vault's storage
+   * @param _portfolio The plugged portfolio
+   * @return _stopped True when no usable price can be dealt at
+   * @return _counted The value counted before any fee due now
+   * @return _supply The current share supply (0 when no price is fresh)
+   */
+  function _countAndCheck(
+    Gated4626Storage storage $,
+    IPortfolio _portfolio
+  ) internal view returns (bool _stopped, uint256 _counted, uint256 _supply) {
+    uint256 _last = $.last;
+    if (!_priceFresh(_portfolio)) return (true, _last, 0);
+    _supply = totalSupply();
+    if (_supply < _VIRTUAL_SHARES) return (false, 0, _supply);
+    uint256 _priced = _pricedValue(_portfolio);
+    uint256 _owed = $.feesOwed;
+    if (_priced <= _owed) return (_last != 0, 0, _supply);
+    uint256 _net;
+    unchecked {
+      _net = _priced - _owed;
+    }
+    uint256 _lastAt = $.lastAt;
+    uint256 _limit = block.timestamp > _lastAt && _last != 0
+      ? _last + Math.mulDiv(_last, $.maxRateBps * (block.timestamp - _lastAt), _RATE_DENOMINATOR)
+      : _last;
+    _counted = Math.min(_net, _limit);
+  }
+
+  /**
+   * @notice The counted value net of any fee due now
+   * @param $ The vault's storage
+   * @param _counted The value counted before fees
+   * @param _supply The current share supply
+   * @return _total The value net of fees
+   */
+  function _netTotalAssets(
+    Gated4626Storage storage $,
+    uint256 _counted,
+    uint256 _supply
+  ) internal view returns (uint256 _total) {
+    address _feeModel = $.feeModel;
+    if (_feeModel == address(0) || _supply < _VIRTUAL_SHARES) return _counted;
+    (uint256 _fee,,,) = _quoteFee($, _feeModel, _counted, _supply);
+    _total = _counted - _fee;
+  }
+
+  /**
+   * @notice Quotes the fee model on a counted value
+   * @param $ The vault's storage
+   * @param _feeModel The fee model, known non-zero
+   * @param _counted The value counted before fees
+   * @param _supply The current share supply
    * @return _fee The fee due now
    * @return _newMark The mark after that fee
    * @return _markMoved Whether the mark moved
    * @return _paidSince The performance fee charged since the mark last moved, after that fee
    */
-  function _counting()
-    internal
-    view
-    returns (uint256 _counted, uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince)
-  {
-    Gated4626Storage storage $ = _getGated4626Storage();
-    IPortfolio _portfolio = IPortfolio($.portfolio);
-    _counted = $.last;
-    _newMark = $.mark;
-    _paidSince = $.paidSinceMark;
-    if (!_priceFresh(_portfolio)) return (_counted, 0, _newMark, false, _paidSince);
-    // With no shares nothing is anyone's. A price struck on what is left would be charged as a gain on the next
-    // investor's principal, so they buy at par, and the mark starts there. What is left counts for them under the
-    // limit. Fewer share units than one unit of the asset buys at par count as none: between them they own less than
-    // that unit, and a count on a few of them could move the mark beyond any later gain.
-    if (totalSupply() < _VIRTUAL_SHARES) return (0, 0, _PAR_MARK, true, 0);
-
-    uint256 _priced = _pricedValue(_portfolio);
-    uint256 _owed = $.feesOwed;
-    uint256 _net = _priced > _owed ? _priced - _owed : 0;
-    uint256 _limit = _counted + Math.mulDiv(_counted, $.maxRateBps * (block.timestamp - $.lastAt), _RATE_DENOMINATOR);
-    _counted = Math.min(_net, _limit);
-    address _feeModel = $.feeModel;
-    if (_feeModel != address(0)) {
-      (_fee, _newMark, _markMoved, _paidSince) = IFeeModel(_feeModel)
-        .quote(
-          _counted, totalSupply(), _newMark, block.timestamp - $.markMovedAt, block.timestamp - $.lastFeeAt, _paidSince
-        );
-    }
+  function _quoteFee(
+    Gated4626Storage storage $,
+    address _feeModel,
+    uint256 _counted,
+    uint256 _supply
+  ) internal view returns (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) {
+    if (_supply < _VIRTUAL_SHARES) return (0, _PAR_MARK, true, 0);
+    (_fee, _newMark, _markMoved, _paidSince) = IFeeModel(_feeModel)
+      .quote(_counted, _supply, $.mark, block.timestamp - $.markMovedAt, block.timestamp - $.lastFeeAt, $.paidSinceMark);
   }
 
   /**
@@ -179,30 +238,18 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   }
 
   /**
-   * @notice Whether no price can be used, which stops deposits and withdrawals: it cannot be read, or the value net of
-   *         fees reads nothing although holders have a value counted. Holders of fewer share units than
-   *         `_VIRTUAL_SHARES` count as none, as in `_counting`. Nothing is written down, so the value can come back
-   * @return _stopped True when none can
-   */
-  function _dealingStopped() internal view returns (bool _stopped) {
-    Gated4626Storage storage $ = _getGated4626Storage();
-    IPortfolio _portfolio = IPortfolio($.portfolio);
-    if (address(_portfolio) == address(0)) return false;
-    if (!_priceFresh(_portfolio)) return true;
-    _stopped = $.last != 0 && totalSupply() >= _VIRTUAL_SHARES && _pricedValue(_portfolio) <= $.feesOwed;
-  }
-
-  /**
    * @notice Whether a value counted now is less than half of the last, with holders who bore it. Someone depositing at that
    *         price would take part of any recovery from them, as after a write-off. Zero is no such value: it means no shares,
    *         which nobody bore, or a read of nothing, which a count does not write
    * @param _counted The value counted now
+   * @param _last The value last counted
    * @return _fell True when it is
    */
   function _fellTooFar(
-    uint256 _counted
-  ) internal view returns (bool _fell) {
-    _fell = _counted != 0 && _counted * 2 < _getGated4626Storage().last;
+    uint256 _counted,
+    uint256 _last
+  ) internal pure returns (bool _fell) {
+    _fell = _counted != 0 && _counted * 2 < _last;
   }
 
   /**
