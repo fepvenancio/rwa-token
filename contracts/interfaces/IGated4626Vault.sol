@@ -54,8 +54,8 @@ interface IGated4626Vault {
   event DepositsClosed(uint256 _counted, uint256 _last);
 
   /**
-   * @notice Emitted when a deposit into a vault with no shares writes off the fees owed that its portfolio no longer
-   *         holds, so that the depositor does not pay them
+   * @notice Emitted when a deposit that brings money into a vault with no shares writes off the fees owed that its
+   *         portfolio no longer holds, so that the depositor does not pay them
    * @param _owed The fees owed before
    * @param _backed What the portfolio holds, which is what stays owed
    */

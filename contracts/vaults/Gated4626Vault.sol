@@ -159,7 +159,10 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _receiver
   ) public override(ERC4626Upgradeable) returns (uint256 _shares) {
     (bool _closed, uint256 _total, uint256 _supply) = _prepareEntry(_receiver);
-    if (_closed && _assets != 0) revert ERC4626ExceededMaxDeposit(_receiver, _assets, 0);
+    if (_assets != 0) {
+      if (_closed) revert ERC4626ExceededMaxDeposit(_receiver, _assets, 0);
+      _writeOffLostFees(_supply);
+    }
     _shares = _toShares(_assets, _total, _supply, Math.Rounding.Floor);
     _deposit(_msgSender(), _receiver, _assets, _shares);
   }
@@ -173,7 +176,10 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _receiver
   ) public override(ERC4626Upgradeable) returns (uint256 _assets) {
     (bool _closed, uint256 _total, uint256 _supply) = _prepareEntry(_receiver);
-    if (_closed && _shares != 0) revert ERC4626ExceededMaxMint(_receiver, _shares, 0);
+    if (_shares != 0) {
+      if (_closed) revert ERC4626ExceededMaxMint(_receiver, _shares, 0);
+      _writeOffLostFees(_supply);
+    }
     _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Ceil);
     _deposit(_msgSender(), _receiver, _assets, _shares);
   }
@@ -355,7 +361,6 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     }
     (bool _stopped, uint256 _counted, uint256 _shareSupply) = _countAndCheck($, IPortfolio(_portfolio));
     if (_stopped) return (true, 0, 0);
-    _writeOffLostFees($, IPortfolio(_portfolio), _shareSupply);
     _recordAccrual($, _counted, _shareSupply);
     if (_mintProbe(_receiver) != Reasons.TRANSFER_OK || $.exitOnly || _writtenOff(IPortfolio(_portfolio))) {
       return (true, 0, 0);
@@ -367,24 +372,26 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
    * @notice Writes off the fees owed that the portfolio of a vault with no shares no longer holds
    * @dev With no shares, or fewer share units than `_VIRTUAL_SHARES`, what the portfolio holds is the fee recipient's
    *      and nobody else's, so a loss there is the recipient's. Left owed, it would come out of the next deposit. Only
-   *      a deposit writes it off: a count or a collection leaves it owed, so a value that comes back before anyone
-   *      deposits still pays it. The reading is the portfolio's value at this moment, so a recipient that leaves fees
-   *      uncollected in an adapter of an emptied vault bears a fall there that a depositor arrives during
-   * @param $ The vault's storage
-   * @param _portfolio The plugged portfolio
+   *      a deposit that brings money and is open to its receiver writes it off: a deposit of nothing, a count or a
+   *      collection leaves it owed, so a value that comes back before anyone deposits still pays it. The reading is
+   *      the portfolio's value at this moment, so a recipient that leaves fees uncollected in an adapter of an emptied
+   *      vault bears a fall there that a depositor arrives during. Fees are owed only with a portfolio plugged, so
+   *      the portfolio is read only when something is owed
    * @param _supply The share supply
    */
   function _writeOffLostFees(
-    Gated4626Storage storage $,
-    IPortfolio _portfolio,
     uint256 _supply
   ) private {
     if (_supply >= _VIRTUAL_SHARES) return;
+    Gated4626Storage storage $ = _getGated4626Storage();
     uint256 _owed = $.feesOwed;
-    uint256 _backed = _pricedValue(_portfolio);
-    if (_owed <= _backed) return;
-    $.feesOwed = _backed;
-    emit FeesWrittenOff(_owed, _backed);
+    if (_owed != 0) {
+      uint256 _backed = _pricedValue(IPortfolio($.portfolio));
+      if (_owed > _backed) {
+        $.feesOwed = _backed;
+        emit FeesWrittenOff(_owed, _backed);
+      }
+    }
   }
 
   /**

@@ -322,16 +322,10 @@ Further limits recorded during review:
   ERC-7540 requires.
 - **A `GuardedAccount` is the most dangerous lego in the stack.** It makes whatever calls its permissions allow. Default deny, one narrow validator per call and a timelock on every grant reduce that, and only a review of each permission set closes it. An `approve` gives the spender up to what it allows, and a validator's codehash covers its settings, not the target's behaviour. `ERC20CallValidator.MAX_PER_CALL` bounds one call and is no rate limit: `execute` takes a batch, so one transaction can make any number of transfers of that amount to the validator's one address, and so can many transactions. The money can only go to that address, which the timelock chose. A custodian that does not return money is an off-chain risk no contract covers.
 - **A management fee on a 4626 needs an asset with at least six decimals,** and the post-deploy check refuses one with fewer. On a chain with no gas price the counting described below costs nothing.
-- **A performance fee is charged in whole units of the asset, and what a count rounds off is not charged later.** The
-  mark moves to the price at every count that finds a gain, also when the fee on it rounds to nothing. On a vault
-  small enough, counted often enough, the performance fee is less than one count would take, down to none: 1,000 shares
-  of a 6-decimal asset gaining one raw unit per count pay nothing. Leaving the mark where it was would charge the gain
-  to whoever holds the shares when it adds up, an investor who came after it included, which is the worse fault.
-  Pinned by `FeeModel.t.sol::test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`, beside the test of the fault it avoids.
 - **A deposit into a 4626 with no shares writes off the fees owed that its portfolio no longer holds.** With no shares
   the portfolio holds the fee recipient's money and nobody else's, so a loss there is the recipient's, and left owed it
-  would come out of the next deposit. Only a deposit writes it off (`FeesWrittenOff`); a count or a collection does
-  not, so a value that comes back first still pays. The reading is the portfolio's value at that moment: a recipient
+  would come out of the next deposit. Only a deposit that brings money and is open to its receiver writes it off
+  (`FeesWrittenOff`); a deposit of nothing, a count or a collection does not, so a value that comes back first still pays. The reading is the portfolio's value at that moment: a recipient
   that leaves fees uncollected in an adapter of an emptied vault bears a fall there that a depositor arrives during, a
   temporary one included. The recipient avoids it by collecting when a vault empties.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
@@ -340,8 +334,11 @@ Further limits recorded during review:
   complete, the mark moves to the price after what a count actually charges, so a charge that rounds down moves it to the
   whole price, for the reason under "With no shares nothing is anyone's" below. Under one raw unit of fee is lost per count,
   the management fee's bound, and on a 4626 anyone can count. Inside a soft hurdle's catch-up a charge that rounds down
-  changes nothing. Pinned by `FeeModel.t.sol::test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice` and
-  `test_AChargeInsideTheBandThatRoundsToNothingChangesNothing`.
+  changes nothing. Where each count's fee is under a unit, the vault pays none: 1,000 shares of a 6-decimal asset
+  gaining one raw unit per count pay nothing, where one count of the whole gain takes 200. Leaving the mark instead was
+  tried on 2026-11-29 and charges the gain to whoever holds the shares when it adds up. Pinned by
+  `FeeModel.t.sol::test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice`,
+  `test_AChargeInsideTheBandThatRoundsToNothingChangesNothing` and `test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`.
 - **A soft hurdle's catch-up is carried across counts.** The desk and the 4626 keep `paidSinceMark`, the performance fee
   paid since the mark last moved, so a count or a period that ends inside the catch-up leaves the mark and its clock where
   they were, and the count that completes it charges what one count would have, to within a unit of rounding. Without it,

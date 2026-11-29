@@ -1708,6 +1708,17 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertEq(_vault.feesOwed(), 0);
   }
 
+  /// @dev A deposit or a mint of nothing brings no money that could pay the fees, so it writes none off
+  function test_ADepositOrAMintOfNothingWritesNoFeesOff() external {
+    uint256 _owed = _emptiedWithFeesLost();
+    vm.startPrank(_bob);
+    _vault.deposit(0, _bob);
+    _vault.mint(0, _bob);
+    vm.stopPrank();
+    assertEq(_vault.feesOwed(), _owed);
+    assertEq(_vault.totalSupply(), 0);
+  }
+
   /// @dev Fees the portfolio still holds are not written off, and a deposit does not pay them
   function test_ADepositIntoAnEmptiedVaultLeavesTheFeesItsPortfolioHolds() external {
     _charge();
