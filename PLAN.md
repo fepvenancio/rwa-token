@@ -5298,6 +5298,93 @@ The owner asked for the docs to be checked for accuracy. Every page, `README.md`
 
 **Not checked.** Gas figures, what each named test asserts beyond its existence and title, the dated Aderyn and mutation records, statements about outside standards and tokens, and `CLAUDE.md` beyond the names and paths it cites.
 
+### E7, the other design: `LienAgent` and `EncumbranceRule`, a lien on tokens that stay with the holder (design, 2026-11-29)
+
+The E7 row left two designs and the note of 2026-11-20 took the escrow, which is built as `LienVault`. On 2026-11-29 the owner asked for the other one as well: a lien that leaves the tokens in the holder's wallet. `LienVault` stays as it is. This is design (a) of the row, with three changes that reading it against the code made necessary.
+
+**What it is.** Two immutable contracts with no role table.
+
+- `LienAgent` holds the liens: `{ token, pledgor, beneficiary, amount }` under an id from a counter, and each holder's pledged total for each token. It holds `AGENT_ROLE` on every token that uses it, and the only call it ever makes with that role is `forcedTransfer(pledgor, beneficiary, amount)` inside `seize`, for an amount it has just taken off that lien.
+- `EncumbranceRule` is a rule in the token's list. It refuses any movement that would leave the sender with less than its pledged total (`ENCUMBERED`). It keeps no state: it reads the total from the agent, as `FundHoldersRule` reads the fund. The agent's constructor creates it, so the rule's codehash pins the agent and the agent knows its rule without a setter.
+
+**What it gives over the escrow.** The pledgor stays the holder of record: a distribution's list, a fund's count and a minimum position all see it as before, so costs 1, 2 and 6 of the escrow do not arise. (The first build also let a holder inside its lockup pledge. The review recorded below ended that.)
+
+**What it costs.**
+
+1. **`AGENT_ROLE` on a contract.** The timelock grants it and the council reviews the code. The code can force only out of a lien its pledgor opened, to that lien's beneficiary, up to the lien's amount.
+2. **A transfer of a token that lists the rule costs one external call and one storage read more,** for every sender, pledged or not.
+3. **`maxRedeem` does not know a lien,** as it does not know a minimum. On a vault that lists the rule a pledgor's `maxRedeem` and `maxWithdraw` count pledged shares, and a redemption of them reverts with `ENCUMBERED`. Fixing that is a change to both vaults and is not part of this step.
+4. **The lien holds only while the token lists the rule and the agent holds the role.** Both are the timelock's. `isEnforced(token)` is the monitor, and `pledge` refuses a token for which it is false.
+
+**Three changes to the row's design.**
+
+- **A seizure is judged as a plain transfer before it is forced.** The row had the agent force and nothing more. FORCED is exempt from a lockup, an address freeze, the frozen amount, the minimum and the pause, so a holder could pledge to an accomplice and have it seize, and leave through any of them. `seize` therefore asks the token `canTransferWithReason(pledgor, beneficiary, amount)` first and reverts with the reason if it is refused. `forcedTransfer` is then only the mover the holder cannot revoke. This is the escrow's rule, "nothing here is forced", kept: the pause, a freeze, a lockup, the credential and the minimum all apply to a seizure. A beneficiary the policy refuses hands the lien on with `assign`.
+- **The rule judges FORCED too.** The row exempted it. Then the token's own agent could take pledged tokens and leave liens the balance no longer covers, which the escrow can only report. Here the agent's `forcedTransfer` and the burner's `burn` are refused with `ENCUMBERED` for the pledged part, and the token's agent first closes the lien with `cancel(lienId)`, which says so in an event. The rule needs no exception for the agent's own seizure, because `seize` lowers the lien before it moves. The 7540's escrow refuses a forced transfer of booked shares the same way.
+- **The state lives in the agent, not the rule.** One contract writes the liens, and the rule only reads, as with `Fund` and its rule.
+
+**The contract.**
+
+| Function | Who | What |
+|---|---|---|
+| `pledge(token, amount, beneficiary)` | the holder | Opens a lien over tokens that stay where they are. Refused unless `isEnforced(token)` and the holder's balance covers its pledged total and the amount |
+| `increase(lienId, amount)` | the lien's pledgor | Adds to it, under the same two checks |
+| `release(lienId, amount)` | the beneficiary | Lowers the lien. Nothing moves |
+| `seize(lienId, amount)` | the beneficiary | Lowers the lien, asks the token whether a transfer of that amount from the pledgor to the beneficiary would pass, and forces it |
+| `assign(lienId, newBeneficiary)` | the beneficiary | Hands the lien on |
+| `cancel(lienId)` | the token's `AGENT_ROLE`, asked at call time | Closes the lien. Nothing moves: the tokens are in the pledgor's wallet, where the token's agent can reach them |
+| `lienOf`, `pledgedOf(token, pledgor)`, `lienCount`, `isEnforced(token)`, `RULE`, `AGENT_ROLE` | views | |
+
+- Fungible tokens only. `isEnforced` needs the token to answer `IPolicyGated` through ERC-165: on a `Gated721` the same `forcedTransfer` selector takes a token id, so an amount would be read as one.
+- A frozen amount and a lien overlap: each bounds what the holder can move, and the larger one binds. A seizure cannot take frozen tokens, since it is judged as a transfer.
+- No reentrancy guard. Every function writes its state and emits before the one call that can change state, `forcedTransfer`, which is the last statement of `seize`; every other call out is a view.
+- No signed path, as with the escrow.
+- A token that takes only signed intents (`ExecutedOnlyRule`) refuses the transfer `seize` asks about, so a lien on it cannot be seized. Not supported.
+- A lien smaller than the minimum cannot be seized by a beneficiary that holds nothing, and a seizure that would leave the pledgor with dust is refused, as any transfer would be.
+
+**New and reopened.** New: `ILienAgent`, `IEncumbranceRule`, the reason code `ENCUMBERED` (appended). No existing interface changes and no token changes.
+
+**Tests, written first.** The rule alone against a mocked agent: every kind judged, the boundary, an amount above the balance, a mint, a self-move, view-ness. The agent on a real `GatedToken` behind the real credential registry, `CredentialRule`, `HolderRestrictionRule`, `EncumbranceRule` and hook: the list of the escrow's tests that still applies, and what is new here: the pre-flights agree with the writes; a seizure refused under the pause, a lockup, a freeze, a frozen amount and an unadmitted beneficiary, each leaving the lien as it was; a locked holder that pledges to an accomplice does not get out; the token's agent and burner refused on pledged tokens until `cancel`; a token that stops listing the rule or takes the role back; a `Gated721` and a plain ERC-20 refused at `pledge`; 4626 shares, with cost 3 shown as it is; a fund class, where a pledgor stays counted. An invariant over any sequence of calls: every holder's balance is at least its pledged total, and that total is the sum of its open liens.
+
+**Not in this step.** The part and the profile flag, the post-deploy check (which must name the agent as an allowed holder of `AGENT_ROLE`), benchmark rows, a Halmos property, the reconciler, the pages, the port to `paris`, and a loan contract on top.
+
+### `LienAgent` and `EncumbranceRule`: as built, the two contracts (2026-11-29)
+
+The owner's word to build. The design above stands. What the first step fixed that it left open:
+
+- **Where they live:** `contracts/liens/LienAgent.sol` and `contracts/hooks/rules/EncumbranceRule.sol`, with `ILienAgent` and `IEncumbranceRule` in the interfaces. `Reasons.ENCUMBERED` is appended. No existing interface, token, rule or vault changes.
+- **The rule's constructor takes nothing:** its agent is whoever creates it, so the agent's codehash and the rule's pin each other.
+- **`isEnforced` asks ERC-165 first, then the role, then the hook's list,** and answers false for anything that reverts or has no code. `pledge` and `increase` both require it.
+- **A pledge counts the balance less what is pledged already,** and reverts with `LienAgent_ExceedsUnpledged(pledgor, amount, unpledged)`. A frozen amount is not counted.
+- **`seize` checks what `forcedTransfer` answers.** A token that answers false has moved nothing, and the call reverts with `LienAgent_NotMoved`.
+- **A lien the balance no longer covers.** It can only arise while the token did not list the rule. Listed again, the rule lets the holder move nothing, and it refuses the lender's seizure too, since the total would still be above what is left. The lender releases the part the balance does not cover and seizes the rest. Pinned by `test_WhenTheTokenStopsListingTheRuleTheLienBindsNobody`.
+- **A pledge to oneself is allowed,** as with the escrow.
+- **Errors:** `LienAgent_InvalidValue`, `LienAgent_NoLien`, `LienAgent_Unauthorized`, `LienAgent_ExceedsLien`, `LienAgent_NotEnforced`, `LienAgent_ExceedsUnpledged`, `LienAgent_SeizureRefused`, `LienAgent_NotMoved`, and `LienAgent_CannotSend` from the review below. **Events:** `LienOpened`, `LienIncreased`, `LienReleased`, `LienSeized`, `LienAssigned`, with the escrow's signatures, and `LienCancelled`.
+
+**Tests, first.** 63 in `EncumbranceRule.t.sol` (18) and `LienAgent.t.sol` (45), the second on a real `GatedToken`, `Gated721`, `Gated4626Vault`, `Gated7540Vault` and fund class behind the real credential registry, rules and hook. Against stubs, a rule that accepts everything and an agent that books nothing, 53 of the 62 written then failed. The nine that passed hold for a stub too, the invariant among them, so the tests were checked by planting bugs. One test came after, with the check it pins: a token whose `forcedTransfer` answers false.
+
+**Planted bugs.** 24, one at a time, each failing at least one test: in the rule, the boundary off by one, no comparison before the subtraction, FORCED exempt, the receiver read in place of the sender, a self-move judged; in `seize`, no pre-flight, any caller, a false answer accepted; in the books, the total not lowered, no bound on the amount, an empty lien kept; `cancel` without the role; a pledge with no balance check, with the pledged total ignored, on a token that is not enforced; `isEnforced` without the ERC-165 question, without the role, without the rule; `release`, `assign` and `increase` by any caller; a lien not raised, a beneficiary not changed, the agent itself as a beneficiary. The invariant failed for three of them (FORCED exempt and the two pledge checks), so it is not empty.
+
+**Gates.** `npx hardhat test`: 2473 passing (2239 solidity, 234 nodejs). Solhint and `forge fmt` clean. Slither: 0 results. `InterfaceFreeze.t.sol` pins `ILienAgent` (`0xcfc36324`), `IEncumbranceRule` (`0x4f86473d`), the six event topics and the reason code; `ContractSizes.t.sol` has both lines; the reproducible build lists both and agrees (39 contracts). `tsc` clean. Not run: Halmos and the upgrade validation, which nothing here touches.
+
+**Not built.** The part and the profile flag, the post-deploy check, benchmark rows, a Halmos property, the reconciler, `README.md`, `SECURITY.md`, the pages (their count of contracts is two short until then), the port to `paris`, and a loan contract on top. `IntentToken` is not in the tests: an executed intent is covered in the rule's own test, not on a real token.
+
+### `LienAgent`: an outside review before the merge, and what changed (2026-11-29)
+
+An outside review of the two contracts made four points. Each was checked against the code, the first and the third with tests written for the purpose.
+
+1. **A holder under enforcement could still pledge.** `pledge` asked only whether the lien would hold and whether the balance covered it. A holder on a paused token, with its credential blocked, its address frozen and its whole balance frozen, could pledge that balance to itself, and the agent's `forcedTransfer` and the burner's `burn` then reverted with `ENCUMBERED`. If the agent cancelled the lien in one transaction and forced in the next, the holder pledged again in between. The review rated it high and said enforcement was blocked without limit. Measured, that part does not hold: a cancel and a forced transfer of the freed amount in one transaction always make progress, since the holder cannot pledge what has left, and liens of one unit protect only that many units. It is a medium: the agent had to batch, and the burner depended on the agent. **Fix:** `pledge` and `increase` require the token's `canSend(pledgor)`, and revert with `LienAgent_CannotSend(pledgor)`. The agent freezes the holder, and from then on no lien is opened, so it cancels and forces at its own pace. The cost, accepted by the owner: a holder inside a lockup can no longer pledge, because `canSend` is false for it. A frozen amount alone does not stop a pledge, as `canSend` does not read it.
+2. **The invariant's handler counted nothing it asserted.** True, and worse than the review said. With an `afterInvariant` that requires every kind of call to go through in every run, the test failed at once: the handler set its prank and then read the lien count, and that view call consumed the prank. `increase`, `release`, `seize`, `assign` and `cancel` had all been called from the handler itself and refused, in every run. The handler now reads before it pranks, counts each call that goes through, offers `pledge` and `increase` amounts up to one above the unpledged balance, and the test asserts all nine counts.
+3. **A token that lists `ExecutedOnlyRule`.** `isEnforced` is true for it and a pledge is taken, and no seizure ever passes, because a seizure is judged as a plain transfer and that rule refuses one. Not changed in the contract: the agent cannot know a rule's meaning. It is stated in `ILienAgent` and pinned by `LienAgent_ExecutedOnly`, and the profile check must refuse the pairing when the deployment part is built, as it refuses `SupplyCapRule` on a `Gated1155`. The same review asked for the minimum position's effect on a seizure to be tested, which the design claimed and no test showed: `LienAgent_MinPosition`, four tests. It also noted that a borrower frozen or blocked after it pledged cannot be seized from until the token's agent acts. That is the price of judging a seizure as a transfer, and it stays.
+4. **`SECURITY.md` lacked the row for the rule's Slither suppression.** Added.
+
+Not taken from the review: refusing a pledge to oneself, which a second address gets around; capping a pledge by the unfrozen balance, which point 1's fix makes unnecessary; and a `cancelAll`, which after that fix is a convenience that would add storage to every lien.
+
+**Tests.** 73: 18 in `EncumbranceRule.t.sol` and 55 in `LienAgent.t.sol`. Before the fix, the five that pin point 1 failed, and the invariant failed on its new `afterInvariant`.
+
+**Planted bugs, again.** The 24 of the first build and one more, the `canSend` check removed: 25 of 25 fail at least one test, the new one five. The invariant now fails for eight of them (the boundary off by one, FORCED exempt, the receiver read, the total not lowered, an empty lien kept, no balance check, the pledged total ignored, a lien not raised), where it failed for three before the handler was fixed.
+
+**Gates.** `npx hardhat test`: 2483 passing (2249 solidity, 234 nodejs). Solhint, `forge fmt` and `tsc` clean. Slither: 0 results. The reproducible build agrees (39 contracts). The new error moves no interface id. Not run: Halmos and the upgrade validation, which nothing here touches.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
@@ -5325,3 +5412,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 16. Tests out of `contracts/`, and a clean build (2026-11-26): built as answered: tests in `test/solidity/`, mocks in `test/mocks/`, the linter set and no contract changed. Open: nothing.
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
 18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
+19. A lien on tokens that stay with the holder (2026-11-29): `LienAgent` and `EncumbranceRule`, the row's design (a) beside the escrow. Open: whether the vaults' `maxRedeem` should know a lien (cost 3), and the steps listed as not in this one. The profile check must refuse `ExecutedOnlyRule` beside `EncumbranceRule`.
