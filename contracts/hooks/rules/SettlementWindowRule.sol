@@ -50,9 +50,8 @@ contract SettlementWindowRule is BaseRule, ISettlementWindowRule {
     IERC8473Policy.TransferContext calldata _ctx
   ) external view returns (bytes32 _reason) {
     if (_ctx.kind != IERC8473Policy.TransferKind.EXECUTED) return Reasons.TRANSFER_OK;
-    // A read-only copy of the window into memory; nothing is edited.
-    // aderyn-ignore-next-line(storage-array-memory-edit)
-    if (!_isOpen(_windows[_ctx.token], block.timestamp)) return Reasons.WINDOW_CLOSED;
+    Window storage _window = _windows[_ctx.token];
+    if (!_isOpen(_window.open, _window.close, _window.dayMask, block.timestamp)) return Reasons.WINDOW_CLOSED;
     _reason = Reasons.TRANSFER_OK;
   }
 
@@ -61,9 +60,8 @@ contract SettlementWindowRule is BaseRule, ISettlementWindowRule {
     address _token,
     uint256 _timestamp
   ) external view returns (bool _open) {
-    // A read-only copy of the window into memory; nothing is edited.
-    // aderyn-ignore-next-line(storage-array-memory-edit)
-    _open = _isOpen(_windows[_token], _timestamp);
+    Window storage _window = _windows[_token];
+    _open = _isOpen(_window.open, _window.close, _window.dayMask, _timestamp);
   }
 
   /// @inheritdoc ISettlementWindowRule
@@ -87,33 +85,42 @@ contract SettlementWindowRule is BaseRule, ISettlementWindowRule {
 
   /**
    * @notice Whether a window is open at a timestamp
-   * @dev Weekday = ((ts / 1 days) + 3) % 7 with Monday = 0; yesterday = (weekday + 6) % 7. An overnight window
+   * @dev Weekday = ((ts / 1 days) + 3) % 7 with Monday = 0; yesterday = ((ts / 1 days) + 2) % 7. An overnight window
    *      (`open > close`) belongs to the day it opened
-   * @param _window The window
+   * @param _open Opening second of the UTC day, inclusive
+   * @param _close Closing second of the UTC day, exclusive
+   * @param _dayMask Enabled weekdays, bit 0 = Monday ... bit 6 = Sunday; 0 means not configured
    * @param _timestamp The unix timestamp
-   * @return _open True if open; false when not configured
+   * @return _openNow True if open; false when not configured
    */
   function _isOpen(
-    Window memory _window,
+    uint32 _open,
+    uint32 _close,
+    uint8 _dayMask,
     uint256 _timestamp
-  ) internal pure returns (bool _open) {
-    if (_window.dayMask == 0) return false;
-    uint256 _day = _timestamp / 1 days;
+  ) internal pure returns (bool _openNow) {
+    if (_dayMask == 0) return false;
     // Calendar arithmetic on the timestamp, not randomness.
     // slither-disable-start weak-prng
-    // Calendar constants: 7 days a week, and 1970-01-01 was a Thursday, so +3 makes Monday 0.
-    // aderyn-ignore-next-line(literal-instead-of-constant)
-    uint256 _today = (_day + 3) % 7;
-    // Calendar constants, as above: +6 mod 7 is the previous weekday.
-    // aderyn-ignore-next-line(literal-instead-of-constant)
-    uint256 _yesterday = (_today + 6) % 7;
     uint256 _second = _timestamp % 1 days;
-    // slither-disable-end weak-prng
-    bool _todayEnabled = _window.dayMask & (1 << _today) != 0;
-    if (_window.open < _window.close) {
-      return _todayEnabled && _second >= _window.open && _second < _window.close;
+    if (_open < _close) {
+      if (_second < _open || _second >= _close) return false;
+      // Calendar constants: 7 days a week, and 1970-01-01 was a Thursday, so +3 makes Monday 0.
+      // aderyn-ignore-next-line(literal-instead-of-constant)
+      uint256 _today = ((_timestamp / 1 days) + 3) % 7;
+      return _dayMask & (1 << _today) != 0;
     }
-    bool _yesterdayEnabled = _window.dayMask & (1 << _yesterday) != 0;
-    _open = (_todayEnabled && _second >= _window.open) || (_yesterdayEnabled && _second < _window.close);
+    if (_second >= _open) {
+      // Calendar constants, as above: 7 days a week, +3 makes Monday 0.
+      // aderyn-ignore-next-line(literal-instead-of-constant)
+      uint256 _today = ((_timestamp / 1 days) + 3) % 7;
+      return _dayMask & (1 << _today) != 0;
+    }
+    if (_second >= _close) return false;
+    // Calendar constants: +3 makes Monday 0 and +6 mod 7 is the previous weekday, so +2 mod 7 is yesterday directly.
+    // aderyn-ignore-next-line(literal-instead-of-constant)
+    uint256 _yesterday = ((_timestamp / 1 days) + 2) % 7;
+    // slither-disable-end weak-prng
+    _openNow = _dayMask & (1 << _yesterday) != 0;
   }
 }

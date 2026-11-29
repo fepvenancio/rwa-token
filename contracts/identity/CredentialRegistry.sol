@@ -94,10 +94,9 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
   function blockSubject(
     address _subject
   ) external onlyRole(GUARDIAN_ROLE) {
-    Record memory _record = _records[_subject];
+    Record storage _record = _records[_subject];
     if (_record.guardianBlock) return;
     _record.guardianBlock = true;
-    _records[_subject] = _record;
     emit SubjectBlocked(_subject, _msgSender());
   }
 
@@ -106,10 +105,9 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
     address _subject
   ) external {
     _checkAdminOrRecovery();
-    Record memory _record = _records[_subject];
+    Record storage _record = _records[_subject];
     if (!_record.guardianBlock) return;
     _record.guardianBlock = false;
-    _records[_subject] = _record;
     emit SubjectUnblocked(_subject, _msgSender());
   }
 
@@ -140,11 +138,15 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
     if (!SignatureChecker.isValidSignatureNow(_attesters[_id].account, credentialHash(_credential), _sig)) {
       revert CredentialRegistry_BadSignature();
     }
-    uint64 _stored = _records[_credential.subject].issuedAt;
-    if (_credential.issuedAt <= _stored) revert CredentialRegistry_StaleCredential(_credential.issuedAt, _stored);
 
     _write(
-      _id, _credential.subject, _credential.validUntil, _credential.quals, _credential.issuedAt, _credential.entity
+      _id,
+      _credential.subject,
+      _credential.validUntil,
+      _credential.quals,
+      _credential.issuedAt,
+      _credential.entity,
+      true
     );
   }
 
@@ -169,7 +171,10 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
   ) external {
     uint256 _slot = _attesterSlot[_msgSender()];
     if (_slot == 0) revert CredentialRegistry_NotAnAttester(_msgSender());
-    _write(uint8(_slot - 1), _subject, _validUntil, _quals, block.timestamp.toUint64(), _entity);
+    uint8 _id = uint8(_slot - 1);
+    if (_subject == address(0)) revert CredentialRegistry_ZeroAddress();
+    if (_isKilled(_id)) revert CredentialRegistry_AttesterKilled(_id);
+    _write(_id, _subject, _validUntil, _quals, block.timestamp.toUint64(), _entity, false);
   }
 
   /// @inheritdoc ICredentialRegistry
@@ -312,23 +317,26 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
   function profileOf(
     address _subject
   ) public view returns (Status _status, uint32 _quals, uint8 _attester) {
-    Record memory _record = _records[_subject];
+    Record storage _record = _records[_subject];
+    uint64 _validUntil = _record.validUntil;
     _quals = _record.quals;
     _attester = _record.attester;
+    bool _guardianBlock = _record.guardianBlock;
+    Status _stored = _record.status;
 
     // The equalities compare enum standings with constants, not balances. The one on time is a strict `>`, by design:
     // a record reads ACTIVE through its last second (test: *_AtTheLastSecondOfValidity_*).
     // slither-disable-start incorrect-equality
-    if (_record.guardianBlock || _record.status == Status.BLOCKED) {
+    if (_guardianBlock || _stored == Status.BLOCKED) {
       _status = Status.BLOCKED;
-    } else if (_record.status == Status.NONE) {
+    } else if (_stored == Status.NONE) {
       _status = Status.NONE;
-    } else if (_isKilled(_record.attester)) {
+    } else if (_isKilled(_attester)) {
       _status = Status.EXIT_ONLY;
-    } else if (_record.status == Status.ACTIVE && block.timestamp > _record.validUntil) {
+    } else if (_stored == Status.ACTIVE && block.timestamp > _validUntil) {
       _status = Status.LAPSED;
     } else {
-      _status = _record.status;
+      _status = _stored;
     }
     // slither-disable-end incorrect-equality
   }
@@ -343,14 +351,16 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
 
   /**
    * @notice Writes a record as `ACTIVE` after every check shared by the direct and the signed path
-   * @dev A guardian block already on the record is kept. An attester may overwrite a record only if the address has
-   *      none, the same attester wrote it, or the attester that wrote it is killed
+   * @dev Caller must already have verified that `_id` is an existing, active (not killed) attester. A guardian block
+   *      already on the record is kept. An attester may overwrite a record only if the address has none, the same
+   *      attester wrote it, or the attester that wrote it is killed
    * @param _id The writing attester
    * @param _subject The address
    * @param _validUntil Unix seconds
    * @param _quals The qualification bits
    * @param _issuedAt When the record was issued
    * @param _entity The investor the address belongs to, in the attester's numbering; zero for none
+   * @param _checkStale True on the signed path to require `_issuedAt` strictly above the stored value
    */
   function _write(
     uint8 _id,
@@ -358,15 +368,18 @@ contract CredentialRegistry is AccessControl, EIP712, ICredentialRegistry, IIden
     uint64 _validUntil,
     uint32 _quals,
     uint64 _issuedAt,
-    uint48 _entity
+    uint48 _entity,
+    bool _checkStale
   ) internal {
+    Record memory _existing = _records[_subject];
+    if (_checkStale && _issuedAt <= _existing.issuedAt) {
+      revert CredentialRegistry_StaleCredential(_issuedAt, _existing.issuedAt);
+    }
     if (_subject == address(0)) revert CredentialRegistry_ZeroAddress();
-    if (_isKilled(_id)) revert CredentialRegistry_AttesterKilled(_id);
     uint32 _allowed = _attesters[_id].allowedQuals;
     if (_quals & ~_allowed != 0) revert CredentialRegistry_QualsNotAllowed(_id, _quals, _allowed);
     if (_validUntil <= block.timestamp) revert CredentialRegistry_ValidityInPast(_validUntil);
 
-    Record memory _existing = _records[_subject];
     if (_existing.status != Status.NONE && _existing.attester != _id && !_isKilled(_existing.attester)) {
       revert CredentialRegistry_RecordOwnedByAnotherAttester(_subject, _existing.attester);
     }

@@ -21,19 +21,22 @@ import {IPolicyRegistry} from 'interfaces/IPolicyRegistry.sol';
  *      the only immutable, so one attestation of the codehash serves every token. A token's rules are set by whoever holds
  *      that token's DEFAULT_ADMIN_ROLE (asked live, as the rules do for their own configuration) or by the token itself.
  *      A token's first list arrives as the data of its first installation, through `onInstall`. All state is keyed by token, so a
- *      token can set its own rules and nobody else's. A rule list's count and its after mask share one storage word
+ *      token can set its own rules and nobody else's. A rule list's count, its after mask and its first rule share one
+ *      storage word
  */
 contract ComplianceHook is ERC165, IComplianceHook {
   /**
    * @notice One token's rule set
    * @param afterMask Bit `i` is set iff rule `i` wanted `after_` when the rule set was installed (at most 16 bits)
    * @param count The number of installed rules (at most `MAX_RULES`)
-   * @param rule The installed rules by position, in evaluation order
+   * @param firstRule The rule at index 0, packed into slot 0 alongside `afterMask` and `count`
+   * @param extraRules The rules at indices `1..15`, stored contiguously after slot 0
    */
   struct RuleSet {
     uint16 afterMask;
     uint8 count;
-    mapping(uint256 _index => IComplianceRule _rule) rule;
+    IComplianceRule firstRule;
+    IComplianceRule[15] extraRules;
   }
 
   /// @inheritdoc IComplianceHook
@@ -66,10 +69,12 @@ contract ComplianceHook is ERC165, IComplianceHook {
     if (msg.sender != _ctx.token) revert ComplianceHook_OnlyToken(msg.sender);
     RuleSet storage _set = _ruleSets[msg.sender];
     uint256 _mask = _set.afterMask;
-    if (_mask == 0) return;
-    uint256 _length = _set.count;
-    for (uint256 _i; _i < _length; ++_i) {
-      if (_mask & (1 << _i) != 0) _set.rule[_i].after_(_ctx);
+    for (uint256 _i; _mask != 0;) {
+      if (_mask & 1 != 0) _ruleAt(_set, _i).after_(_ctx);
+      unchecked {
+        _mask >>= 1;
+        ++_i;
+      }
     }
   }
 
@@ -87,28 +92,44 @@ contract ComplianceHook is ERC165, IComplianceHook {
     bytes calldata _data
   ) external {
     if (msg.sender != _token) revert ComplianceHook_OnlyToken(msg.sender);
-    bool _replaces = _data.length != 0;
-    IComplianceRule[] memory _list = _replaces ? abi.decode(_data, (IComplianceRule[])) : _rulesOf(_token);
-    uint256 _length = _list.length;
-    if (_length > MAX_RULES) revert ComplianceHook_TooManyRules(_length);
-    // Every rule is told before a new list is stored. A rule may ask the previous policy which rules it held for the
-    // token, and when the token installs the hook it already has, that previous policy is this hook: it must still
-    // answer with the list it held. Every rule is attested before it is called, a rule of the kept list too: an
-    // installation is where attestation is checked, so a rule revoked since it was listed does not go live again.
-    // At most MAX_RULES (16) iterations; a rule that refuses must revert the installation (fail closed).
+    if (_data.length != 0) {
+      IComplianceRule[] memory _list = abi.decode(_data, (IComplianceRule[]));
+      bytes32[] memory _ruleIds = _validate(_list);
+      uint256 _length = _list.length;
+      // Every rule is told before a new list is stored. A rule may ask the previous policy which rules it held for the
+      // token, and when the token installs the hook it already has, that previous policy is this hook: it must still
+      // answer with the list it held. At most MAX_RULES (16) iterations; a rule that refuses must revert the
+      // installation (fail closed).
+      // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
+      for (uint256 _i; _i < _length;) {
+        _list[_i].onInstall(_token, _previousPolicy);
+        unchecked {
+          ++_i;
+        }
+      }
+      // The list is stored after the rules are called, on purpose (see above). A rule is attested and cannot come back
+      // in: this function accepts only the token, which holds its reentrancy guard for the whole installation, and
+      // `setRules` only the token or its admin.
+      // slither-disable-next-line reentrancy-no-eth,reentrancy-benign,reentrancy-events
+      _store(_token, _list, _ruleIds);
+      return;
+    }
+
+    RuleSet storage _set = _ruleSets[_token];
+    uint256 _keptLength = _set.count;
+    // Every rule of the kept list is attested before it is called: an installation is where attestation is checked, so
+    // a rule revoked since it was listed does not go live again. At most MAX_RULES (16) iterations.
     // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
-    for (uint256 _i; _i < _length; ++_i) {
-      IComplianceRule _rule = _list[_i];
+    for (uint256 _i; _i < _keptLength;) {
+      IComplianceRule _rule = _ruleAt(_set, _i);
       if (!REGISTRY.isAttested(address(_rule), IPolicyRegistry.AttestKind.RULE)) {
         revert ComplianceHook_NotAttested(address(_rule));
       }
       _rule.onInstall(_token, _previousPolicy);
+      unchecked {
+        ++_i;
+      }
     }
-    // The list is stored after the rules are called, on purpose (see above). A rule is attested and cannot come back in:
-    // this function accepts only the token, which holds its reentrancy guard for the whole installation, and `setRules`
-    // only the token or its admin.
-    // slither-disable-next-line reentrancy-no-eth,reentrancy-events
-    if (_replaces) _setRules(_token, _list);
   }
 
   /// @inheritdoc IComplianceHook
@@ -140,9 +161,15 @@ contract ComplianceHook is ERC165, IComplianceHook {
     RuleSet storage _set = _ruleSets[_ctx.token];
     uint256 _length = _set.count;
     if (_length == 0) return Reasons.NO_RULES;
-    for (uint256 _i; _i < _length; ++_i) {
-      bytes32 _ruleReason = _set.rule[_i].check(_ctx);
+    bytes32 _ruleReason = _set.firstRule.check(_ctx);
+    if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+    uint256 _extra = _length - 1;
+    for (uint256 _i; _i < _extra;) {
+      _ruleReason = _set.extraRules[_i].check(_ctx);
       if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+      unchecked {
+        ++_i;
+      }
     }
     _reason = Reasons.TRANSFER_OK;
   }
@@ -155,9 +182,15 @@ contract ComplianceHook is ERC165, IComplianceHook {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _length = _set.count;
     if (_length == 0) return Reasons.NO_RULES;
-    for (uint256 _i; _i < _length; ++_i) {
-      bytes32 _ruleReason = _set.rule[_i].checkReceive(_token, _account);
+    bytes32 _ruleReason = _set.firstRule.checkReceive(_token, _account);
+    if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+    uint256 _extra = _length - 1;
+    for (uint256 _i; _i < _extra;) {
+      _ruleReason = _set.extraRules[_i].checkReceive(_token, _account);
       if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+      unchecked {
+        ++_i;
+      }
     }
     _reason = Reasons.TRANSFER_OK;
   }
@@ -170,9 +203,15 @@ contract ComplianceHook is ERC165, IComplianceHook {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _length = _set.count;
     if (_length == 0) return Reasons.NO_RULES;
-    for (uint256 _i; _i < _length; ++_i) {
-      bytes32 _ruleReason = _set.rule[_i].checkSend(_token, _account);
+    bytes32 _ruleReason = _set.firstRule.checkSend(_token, _account);
+    if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+    uint256 _extra = _length - 1;
+    for (uint256 _i; _i < _extra;) {
+      _ruleReason = _set.extraRules[_i].checkSend(_token, _account);
       if (_ruleReason != Reasons.TRANSFER_OK) return _ruleReason;
+      unchecked {
+        ++_i;
+      }
     }
     _reason = Reasons.TRANSFER_OK;
   }
@@ -210,18 +249,6 @@ contract ComplianceHook is ERC165, IComplianceHook {
   }
 
   /**
-   * @notice Validates and installs a token's ordered rule set, replacing its current one
-   * @param _token The token
-   * @param _newRules The new rules, in evaluation order
-   */
-  function _setRules(
-    address _token,
-    IComplianceRule[] memory _newRules
-  ) internal {
-    _store(_token, _newRules, _validate(_newRules));
-  }
-
-  /**
    * @notice Tells every rule of a new list that the token's current list does not hold that it is going live
    * @dev The previous policy a rule is given is the one the token consults now, asked live: this hook when it is the
    *      token's policy, and another one while this hook is being prepared for a token that has not installed it yet.
@@ -235,17 +262,30 @@ contract ComplianceHook is ERC165, IComplianceHook {
   ) internal {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _oldCount = _set.count;
-    address _current = IERC8473(_token).policy();
     uint256 _length = _newRules.length;
+    bool _policyLoaded = false;
+    address _current = address(0);
     // At most MAX_RULES (16) iterations of each loop; a rule that refuses must revert the change (fail closed).
     // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
-    for (uint256 _i; _i < _length; ++_i) {
+    for (uint256 _i; _i < _length;) {
       IComplianceRule _rule = _newRules[_i];
       bool _held = false;
-      for (uint256 _old; _old < _oldCount && !_held; ++_old) {
-        _held = _set.rule[_old] == _rule;
+      for (uint256 _old; _old < _oldCount && !_held;) {
+        _held = _ruleAt(_set, _old) == _rule;
+        unchecked {
+          ++_old;
+        }
       }
-      if (!_held) _rule.onInstall(_token, _current);
+      if (!_held) {
+        if (!_policyLoaded) {
+          _current = IERC8473(_token).policy();
+          _policyLoaded = true;
+        }
+        _rule.onInstall(_token, _current);
+      }
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -262,22 +302,26 @@ contract ComplianceHook is ERC165, IComplianceHook {
   ) internal {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _oldCount = _set.count;
-    // At most MAX_RULES (16) iterations.
+    uint256 _length = _newRules.length;
+    // Clear only trailing slots no longer occupied by the new list. At most MAX_RULES (16) iterations.
     // aderyn-ignore-next-line(costly-loop)
-    for (uint256 _old; _old < _oldCount; ++_old) {
-      delete _set.rule[_old];
+    for (uint256 _old = _length; _old < _oldCount;) {
+      _setRuleAt(_set, _old, IComplianceRule(address(0)));
+      unchecked {
+        ++_old;
+      }
     }
 
-    // Starts at zero by design; bits are set below.
-    // slither-disable-next-line uninitialized-local
-    uint256 _mask;
-    uint256 _length = _newRules.length;
+    uint256 _mask = 0;
     // At most MAX_RULES (16) iterations.
     // aderyn-ignore-next-line(costly-loop)
-    for (uint256 _i; _i < _length; ++_i) {
+    for (uint256 _i; _i < _length;) {
       IComplianceRule _rule = _newRules[_i];
-      _set.rule[_i] = _rule;
+      _setRuleAt(_set, _i, _rule);
       if (_rule.wantsAfter()) _mask |= 1 << _i;
+      unchecked {
+        ++_i;
+      }
     }
     // `_length` is at most 16 and the mask has at most 16 bits, so both narrowings are exact.
     // aderyn-ignore-next-line(unsafe-casting)
@@ -285,6 +329,26 @@ contract ComplianceHook is ERC165, IComplianceHook {
     // aderyn-ignore-next-line(unsafe-casting)
     _set.afterMask = uint16(_mask);
     emit RuleSetChanged(_token, _ruleIds);
+  }
+
+  /**
+   * @notice Writes the rule at `_index` in a rule set
+   * @param _set The rule set
+   * @param _index The position, below `MAX_RULES`
+   * @param _rule The rule to store
+   */
+  function _setRuleAt(
+    RuleSet storage _set,
+    uint256 _index,
+    IComplianceRule _rule
+  ) internal {
+    if (_index == 0) {
+      _set.firstRule = _rule;
+    } else {
+      unchecked {
+        _set.extraRules[_index - 1] = _rule;
+      }
+    }
   }
 
   /**
@@ -300,7 +364,7 @@ contract ComplianceHook is ERC165, IComplianceHook {
     _ruleIds = new bytes32[](_length);
     // At most MAX_RULES (16) iterations; an invalid rule must revert the whole set (fail closed).
     // aderyn-ignore-next-line(costly-loop, require-revert-in-loop)
-    for (uint256 _i; _i < _length; ++_i) {
+    for (uint256 _i; _i < _length;) {
       IComplianceRule _rule = _newRules[_i];
       if (!REGISTRY.isAttested(address(_rule), IPolicyRegistry.AttestKind.RULE)) {
         revert ComplianceHook_NotAttested(address(_rule));
@@ -309,10 +373,16 @@ contract ComplianceHook is ERC165, IComplianceHook {
       bytes32 _ruleId = _rule.ruleId();
       // Duplicate check over at most 16 rules; a duplicate must revert the whole set.
       // aderyn-ignore-next-line(require-revert-in-loop)
-      for (uint256 _j; _j < _i; ++_j) {
+      for (uint256 _j; _j < _i;) {
         if (_ruleIds[_j] == _ruleId) revert ComplianceHook_DuplicateRule(address(_rule));
+        unchecked {
+          ++_j;
+        }
       }
       _ruleIds[_i] = _ruleId;
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -327,8 +397,29 @@ contract ComplianceHook is ERC165, IComplianceHook {
     RuleSet storage _set = _ruleSets[_token];
     uint256 _length = _set.count;
     _ruleList = new IComplianceRule[](_length);
-    for (uint256 _i; _i < _length; ++_i) {
-      _ruleList[_i] = _set.rule[_i];
+    if (_length == 0) return _ruleList;
+    _ruleList[0] = _set.firstRule;
+    for (uint256 _i = 1; _i < _length;) {
+      unchecked {
+        _ruleList[_i] = _set.extraRules[_i - 1];
+        ++_i;
+      }
+    }
+  }
+
+  /**
+   * @notice Reads the rule at `_index` in a rule set
+   * @param _set The rule set
+   * @param _index The position, below `MAX_RULES`
+   * @return _rule The rule at `_index`
+   */
+  function _ruleAt(
+    RuleSet storage _set,
+    uint256 _index
+  ) internal view returns (IComplianceRule _rule) {
+    if (_index == 0) return _set.firstRule;
+    unchecked {
+      _rule = _set.extraRules[_index - 1];
     }
   }
 }

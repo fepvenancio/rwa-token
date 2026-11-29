@@ -75,7 +75,7 @@ contract FundHoldersRule is BaseRule, IFundHoldersRule {
     if (_previousPolicy != address(0)) {
       IComplianceRule[] memory _listed = IComplianceHook(_previousPolicy).rules(_token);
       uint256 _length = _listed.length;
-      for (uint256 _i; _i < _length; ++_i) {
+      for (uint256 _i; _i < _length;) {
         address _listedRule = address(_listed[_i]);
         // The other rules of a list have no `FUND()`: only one that answers this rule's interface is asked.
         if (
@@ -83,6 +83,9 @@ contract FundHoldersRule is BaseRule, IFundHoldersRule {
             || (ERC165Checker.supportsInterface(_listedRule, type(IFundHoldersRule).interfaceId)
               && IFundHoldersRule(_listedRule).FUND() == FUND)
         ) return;
+        unchecked {
+          ++_i;
+        }
       }
     }
     revert FundHoldersRule_CountNotCurrent(_token);
@@ -108,10 +111,12 @@ contract FundHoldersRule is BaseRule, IFundHoldersRule {
         || _ctx.kind == IERC8473Policy.TransferKind.FORCED || _ctx.to == _ctx.token || _exempt || _held != 0
     ) return Reasons.TRANSFER_OK;
 
+    // Below the cap a new investor fits without checking whether its entity is already counted.
+    // When `_cap == 0`, `_count < _cap` is false, so an already-counted entity is still admitted below.
+    if (_count < _cap) return Reasons.TRANSFER_OK;
     // The receiver holds nothing, but its investor may already be counted through another address.
     if (FUND.countedWith(_ctx.to) != 0) return Reasons.TRANSFER_OK;
     if (_cap == 0) return Reasons.MAX_HOLDERS;
-    if (_count < _cap) return Reasons.TRANSFER_OK;
     // At the cap a new investor needs a free slot. Above a lowered cap there is none, net zero or not.
     if (_count == _cap && _senderLeavesFund(_ctx, _index)) return Reasons.TRANSFER_OK;
     _reason = Reasons.MAX_HOLDERS;
