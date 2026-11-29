@@ -73,5 +73,7 @@ library Reasons {
   /// @notice The policy could not be asked: its call reverted, ran out of gas, answered fewer than 32 bytes, or the
   ///         policy has no code
   bytes32 internal constant CHECK_UNAVAILABLE = keccak256('CHECK_UNAVAILABLE');
+  /// @notice The movement would leave the sender with less than it has pledged under liens
+  bytes32 internal constant ENCUMBERED = keccak256('ENCUMBERED');
 }
 // solhint-enable private-vars-leading-underscore
