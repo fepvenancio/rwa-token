@@ -55,10 +55,13 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
   address public liquidityAdapter;
 
   /// @inheritdoc IPortfolio
-  uint256 public moves;
+  bool public writtenOff;
+
+  /// @notice Whether the money has gone to a successor, after which this portfolio gives no price
+  bool internal _migrated;
 
   /// @inheritdoc IPortfolio
-  bool public writtenOff;
+  uint256 public moves;
 
   /// @inheritdoc IPortfolio
   mapping(address _adapter => uint256 _allocation) public allocationOf;
@@ -68,9 +71,6 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
 
   /// @notice The installed adapters
   EnumerableSet.AddressSet internal _adapters;
-
-  /// @notice Whether the money has gone to a successor, after which this portfolio gives no price
-  bool internal _migrated;
 
   /**
    * @notice Deploys the portfolio and lets its vault pull the idle money
@@ -153,13 +153,14 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
     uint256 _relativeCapBps
   ) external {
     if (_relativeCapBps > _BPS) revert Portfolio_InvalidCap(_relativeCapBps);
-    Risk storage _risk = _risks[_id];
+    Risk memory _r = _risks[_id];
     if (!_hasRole(_DEFAULT_ADMIN_ROLE)) {
-      bool _lowers = _absoluteCap <= _risk.absoluteCap && _relativeCapBps <= _risk.relativeCapBps;
+      bool _lowers = _absoluteCap <= _r.absoluteCap && _relativeCapBps <= _r.relativeCapBps;
       if (!_lowers || !_hasRole(_GUARDIAN_ROLE)) revert Portfolio_Unauthorized(msg.sender);
     }
-    _risk.absoluteCap = SafeCast.toUint120(_absoluteCap);
-    _risk.relativeCapBps = SafeCast.toUint16(_relativeCapBps);
+    _r.absoluteCap = SafeCast.toUint120(_absoluteCap);
+    _r.relativeCapBps = SafeCast.toUint16(_relativeCapBps);
+    _risks[_id] = _r;
     emit CapsSet(_id, _absoluteCap, _relativeCapBps);
   }
 
@@ -246,10 +247,13 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
     if (_reentrancyGuardEntered()) revert ReentrancyGuardReentrantCall();
     _value = ASSET.balanceOf(address(this));
     uint256 _count = _adapters.length();
-    for (uint256 _i; _i < _count; ++_i) {
+    for (uint256 _i; _i < _count;) {
       IAdapter _plug = IAdapter(_adapters.at(_i));
       // A portfolio that refuses reported adapters has none to ask about, and this is a hot path behind a 4626.
       if (!ACCEPTS_REPORTED || !_plug.reported()) _value += _plug.value();
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -257,9 +261,12 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
   function priceFresh() external view returns (bool _fresh) {
     if (_migrated) return false;
     uint256 _count = _adapters.length();
-    for (uint256 _i; _i < _count; ++_i) {
+    for (uint256 _i; _i < _count;) {
       IAdapter _plug = IAdapter(_adapters.at(_i));
       if ((!ACCEPTS_REPORTED || !_plug.reported()) && !_plug.fresh()) return false;
+      unchecked {
+        ++_i;
+      }
     }
     _fresh = true;
   }
@@ -356,20 +363,25 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
   ) private {
     allocationOf[_adapter] += _amount;
     bytes32[] memory _ids = IAdapter(_adapter).riskIds();
+    uint256 _count = _ids.length;
     // A move past any cap must fail whole, and an adapter names only a few risks.
     // aderyn-ignore-next-line(require-revert-in-loop,costly-loop)
-    for (uint256 _i; _i < _ids.length; ++_i) {
+    for (uint256 _i; _i < _count;) {
       bytes32 _id = _ids[_i];
-      Risk storage _risk = _risks[_id];
-      uint256 _next = _risk.allocation + _amount;
-      if (_next > _risk.absoluteCap) revert Portfolio_CapExceeded(_id, _next, _risk.absoluteCap);
-      uint256 _relativeCap = _risk.relativeCapBps;
+      Risk memory _r = _risks[_id];
+      uint256 _next = uint256(_r.allocation) + _amount;
+      if (_next > _r.absoluteCap) revert Portfolio_CapExceeded(_id, _next, _r.absoluteCap);
+      uint256 _relativeCap = _r.relativeCapBps;
       if (_relativeCap < _BPS && _next * _BPS > _relativeCap * _totalAssets) {
         revert Portfolio_CapExceeded(_id, _next, _relativeCap * _totalAssets / _BPS);
       }
       // Cannot truncate: `_next` is at most the absolute cap, which fits in 120 bits.
       // aderyn-ignore-next-line(unsafe-casting)
-      _risk.allocation = uint120(_next);
+      _r.allocation = uint120(_next);
+      _risks[_id] = _r;
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -384,12 +396,16 @@ contract Portfolio is ReentrancyGuardTransient, IPortfolio {
   ) private {
     allocationOf[_adapter] -= _amount;
     bytes32[] memory _ids = IAdapter(_adapter).riskIds();
+    uint256 _count = _ids.length;
     // An adapter names only a few risks.
     // aderyn-ignore-next-line(costly-loop)
-    for (uint256 _i; _i < _ids.length; ++_i) {
+    for (uint256 _i; _i < _count;) {
       // Cannot truncate: a risk's allocation is the sum of its adapters', so `_amount` fits in it.
       // aderyn-ignore-next-line(unsafe-casting)
       _risks[_ids[_i]].allocation -= uint120(_amount);
+      unchecked {
+        ++_i;
+      }
     }
   }
 
