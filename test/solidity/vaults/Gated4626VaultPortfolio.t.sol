@@ -1694,6 +1694,15 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertEq(_vault.totalAssets(), _IN);
   }
 
+  function test_AMintIntoAnEmptiedVaultWritesThemOffToo() external {
+    uint256 _owed = _emptiedWithFeesLost();
+    vm.expectEmit(address(_vault));
+    emit IGated4626Vault.FeesWrittenOff(_owed, 0);
+    vm.prank(_bob);
+    _vault.mint(1e12, _bob);
+    assertEq(_vault.feesOwed(), 0);
+  }
+
   /// @dev Only a deposit writes fees off. A count or a collection on the emptied vault leaves them owed, so a value
   ///      that comes back still pays them
   function test_ACountOnAnEmptiedVaultWritesNoFeesOff() external {
@@ -1735,6 +1744,49 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     _vault.collectFees();
     assertEq(_asset.balanceOf(_recipient), _owed);
     assertEq(_vault.totalAssets(), _IN);
+  }
+
+  /// @dev A portfolio that holds more than the fees owed leaves them as they are: nothing is written up
+  function test_ADepositIntoAnEmptiedVaultThatHoldsMoreThanTheFeesChangesNothingOwed() external {
+    _charge();
+    vm.warp(block.timestamp + _YEAR);
+    _vault.accrue();
+    uint256 _owed = _vault.feesOwed();
+    vm.prank(_alice);
+    _vault.redeem(_shares, _alice, _alice);
+    _asset.mint(address(_portfolio), 5);
+
+    _deposit(_bob, _IN);
+    assertEq(_vault.feesOwed(), _owed);
+  }
+
+  /// @dev A mint takes the assets `previewMint` quoted and a withdrawal burns the shares `previewWithdraw` quoted, at
+  ///      a price that does not divide evenly: both round against the caller
+  function testFuzz_AMintAndAWithdrawalDealAtThePriceQuoted(
+    uint256 _mintShares,
+    uint256 _withdrawAssets
+  ) external {
+    _allocate(_IN);
+    _target.lose(_IN / 7);
+    _vault.accrue();
+    uint256 _total = _vault.totalAssets();
+    uint256 _supply = _vault.totalSupply();
+
+    _mintShares = bound(_mintShares, 1e12, _shares);
+    uint256 _quoted = _vault.previewMint(_mintShares);
+    assertEq(_quoted, Math.mulDiv(_mintShares, _total + 1, _supply + 1e6, Math.Rounding.Ceil), 'rounded up');
+    vm.prank(_bob);
+    assertEq(_vault.mint(_mintShares, _bob), _quoted, 'the mint');
+
+    uint256 _max = _vault.maxWithdraw(_bob);
+    assertGt(_max, 0);
+    _withdrawAssets = bound(_withdrawAssets, 1, _max);
+    _total = _vault.totalAssets();
+    _supply = _vault.totalSupply();
+    _quoted = _vault.previewWithdraw(_withdrawAssets);
+    assertEq(_quoted, Math.mulDiv(_withdrawAssets, _supply + 1e6, _total + 1, Math.Rounding.Ceil), 'rounded up');
+    vm.prank(_bob);
+    assertEq(_vault.withdraw(_withdrawAssets, _bob, _bob), _quoted, 'the withdrawal');
   }
 }
 
