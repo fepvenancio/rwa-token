@@ -278,14 +278,15 @@ Further limits recorded during review:
   takes no token and may not read the caller, so the shared hook answers true for every caller and every movement pays
   the `afterTransfer` call, which returns at once for a token none of whose rules wants it. The draft says a policy keeps
   no movement-derived state from an earlier installation; the fund's investor count is kept on purpose, and
-  `FundHoldersRule.onInstall` refuses to go live unless the class has no supply or the previous policy listed the rule.
-  A hook replacement that lists the rule on both sides therefore keeps the count; one that dropped it in between cannot
-  bring it back without emptying the class. The hook tells every rule before it stores a list from the installation's data, so
+  `FundHoldersRule.onInstall` refuses to go live unless the previous policy listed the rule, or the class has no supply
+  and the fund has not registered it yet. A hook replacement that lists the rule on both sides therefore keeps the
+  count; one that dropped it in between cannot bring it back. The hook tells every rule before it stores a list from the installation's data, so
   installing the same hook again with the rule added is refused too. `setRules` tells every rule it adds the same way
-  (2026-11-19; until then it called no rule), so a list that dropped the rule cannot take it back while the class has a
-  supply. The rule accepts a previous list that held another rule of the same fund, which is how a fund's rule is
-  replaced on a class with holders. What is left is a limit, not a gap: a class that ran without the rule stays
-  un-capped until it is empty, there is no recount, and `Fund.isClassIntact` and `firstBrokenClass` show it.
+  (2026-11-19; until then it called no rule), so a list that dropped the rule cannot take it back. The rule accepts a previous list that held another rule of the same fund, which is how a fund's rule is
+  replaced on a class with holders. What is left is a limit, not a gap: a registered class that drops the rule stays
+  un-capped for good, emptied or not, because holders that left it meanwhile are still in the fund's count and there
+  is no recount (until 2026-11-29 an emptied class could take the rule back over that count). `Fund.isClassIntact`
+  and `firstBrokenClass` show it, and the fund goes on counting the holders the class had when it dropped the rule.
 - **`installPolicy` runs the new policy's code.** The token calls the policy's `onInstall` while holding its reentrancy
   guard, so the policy cannot move tokens or install another policy from there, and a revert undoes the installation.
   The policy is attested and the call is the timelock's.

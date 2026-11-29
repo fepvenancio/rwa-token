@@ -60,18 +60,21 @@ contract FundHoldersRule is BaseRule, IFundHoldersRule {
   /**
    * @inheritdoc IComplianceRule
    * @dev The fund's count is derived from the class's movements, and it is kept across installations on purpose, so
-   *      here the rule confirms it is current: the class has no supply, so there is nothing to count, or the policy the
-   *      token consulted until now listed this rule or another rule of the same fund for it. Such a rule counted every
-   *      movement while the fund had it installed and refused every movement while it did not, so none went unseen.
-   *      Otherwise it refuses to go live. It writes nothing, so anyone may call it
+   *      here the rule confirms it is current: the class has no supply and the fund has not registered it, so nobody
+   *      was ever counted for it, or the policy the token consulted until now listed this rule or another rule of the
+   *      same fund for it. Such a rule counted every movement while the fund had it installed and refused every
+   *      movement while it did not, so none went unseen. Otherwise it refuses to go live. A registered class with no
+   *      supply is not enough: its holders may have left while it did not list the rule, and the fund still counts
+   *      them. So a registered class that drops the rule does not take it back. It writes nothing, so anyone may
+   *      call it
    */
   function onInstall(
     address _token,
     address _previousPolicy
   ) external view override(BaseRule, IComplianceRule) {
-    // Compares a supply with zero: an empty class has no investor to count.
+    // Compares a supply with zero: an empty class has no investor to count, if the fund never counted one for it.
     // slither-disable-next-line incorrect-equality
-    if (IERC20(_token).totalSupply() == 0) return;
+    if (IERC20(_token).totalSupply() == 0 && !_isRegistered(_token)) return;
     if (_previousPolicy != address(0)) {
       IComplianceRule[] memory _listed = IComplianceHook(_previousPolicy).rules(_token);
       uint256 _length = _listed.length;
@@ -177,6 +180,20 @@ contract FundHoldersRule is BaseRule, IFundHoldersRule {
     // slither-disable-next-line unused-return
     (uint256 _index,,,,, address _installed) = FUND.admission(_token, _account);
     _reason = (_index == 0 || _installed != address(this)) ? Reasons.NOT_FUND_CLASS : Reasons.TRANSFER_OK;
+  }
+
+  /**
+   * @notice Whether the fund has registered a token as one of its classes
+   * @param _token The token
+   * @return _registered True if it has a class number
+   */
+  function _isRegistered(
+    address _token
+  ) internal view returns (bool _registered) {
+    // The class number is the only field used; the fund is read for no account in particular.
+    // slither-disable-next-line unused-return
+    (uint256 _index,,,,,) = FUND.admission(_token, address(0));
+    _registered = _index != 0;
   }
 
   /**

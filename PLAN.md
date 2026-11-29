@@ -5410,7 +5410,7 @@ An outside review of all the shipped contracts made math, logic and gas points. 
 **Looked at and left.**
 
 - **The fee that rounds to nothing (the review's 1.1).** The review proposed leaving the mark when a count's performance fee rounds to zero, so that small gains add up and are charged. It was tried, and `test_WhenTheChargeRoundsToNoFeeTheMarkIsThePrice` failed: that test pins the opposite on purpose, because a mark left below the price charges the gain to whoever holds the shares when it adds up, which on a dust position is the next investor's principal. So the behaviour stays, and what it costs is stated in `SECURITY.md`, in the bullet that already covered a fee too small to pay, and pinned by `test_TheLimit_GainsCountedOneUnitAtATimePayNoFee`: a count charges whole units of the asset and what it rounds off is not charged later.
-- **A fund's count after a class dropped its rule.** `FundHoldersRule.onInstall` lets a class with no supply take the rule back. If the class had holders when it dropped the rule and they left while it was dropped, the fund still counts them: shown with two holders counted and nobody holding. It is one face of a wider fact, that a class that drops the rule leaves the fund's count wrong for everyone who then leaves it. Not fixed here: every sound fix changes `IFund` or makes a dropped rule final, and that is the owner's choice. The options: (a) `Fund.prune(token, account)`, open to anyone like `rekey`, which takes an account out of a class's count when it holds none of it; (b) `onInstall` refuses a registered class that is not continuing from a list with the rule, so a registered class that drops the rule can never take it back; (c) both.
+- **A fund's count after a class dropped its rule (not left: fixed after the owner's choice).** `FundHoldersRule.onInstall` lets a class with no supply take the rule back. If the class had holders when it dropped the rule and they left while it was dropped, the fund still counts them: shown with two holders counted and nobody holding. It is one face of a wider fact, that a class that drops the rule leaves the fund's count wrong for everyone who then leaves it. Every sound fix changes `IFund` or makes a dropped rule final. The options were: (a) `Fund.prune(token, account)`, open to anyone like `rekey`, which takes an account out of a class's count when it holds none of it; (b) `onInstall` refuses a registered class that is not continuing from a list with the rule; (c) both. **The owner chose (b), 2026-11-29.** `onInstall` lets a class with no supply take the rule only while the fund has not registered it, read from `Fund.admission`, so `IFund` is untouched. What it costs: a registered class that drops the rule never takes it back, also one that was empty the whole time, and the fund goes on counting the holders such a class had. `test_WhenAClassDropsTheFundRule_ItIsUncappedAndTheMonitorNamesIt` pinned the opposite for an empty class and is changed.
 - **`NavDesk` settings above 64 bits** now revert in the cast where "never" was accepted for a period or a report's age. No profile uses one.
 - **`ComplianceHook.onInstall` validates the whole list before it tells any rule,** so the error for a list with two faults can differ from before. Both orders meet §6.
 - **`EncumbranceRule.check` reads one word of `data`** and so answers for 32 to 63 bytes where it reverted. The templates send 64 or more.
@@ -5419,11 +5419,41 @@ An outside review of all the shipped contracts made math, logic and gas points. 
 
 **How to land it.** As one pull request into `main` after the lien agent's, by squash. Splitting the fixes from the gas work was considered and dropped: the fixes were written on the optimised code, the write-off inside the single count and the answer check inside the reworked settlement, so a fixes-only branch would mean writing them a second time against code that is about to be replaced.
 
-@@TESTS@@
+**Tests.** The pass added five tests for its fixes, 2,249 to 2,254 in Solidity. The audit took them to 2,278, rewriting one of the five, each new one failing before its fix or pinning what a planted bug showed was not pinned: a repeated order with a wrong signature; what an asset sees and can do from inside a payment, five cases; a feeder's adapter whose master cannot be read; a caller with no policy; a rule list that shrinks and grows, and the last of sixteen rules; the write-off on a deposit, on a mint, not on a count, not on a deposit of nothing, not above what is held; a mint and a withdrawal at the price quoted; a token that answers anything but true; nonces that share a storage word; the fee limit; and four for a class that cannot take the rule back.
 
-@@BENCH@@
+**Planted bugs.** 28 in the optimised and fixed paths, one at a time, each against the tests of its area. The first run left seven alive, which is what the tests of the last sentence above were written for. Now 27 fail at least one test. The one left removes the supply check from `_writeOffLostFees`: no test reaches a vault with holders and nothing counted. A reviewer gave a path to that state, a management fee at its ceiling over twenty years, which was not run here, so the check stays and is not pinned. A twenty-ninth, the after mask never shifted, makes a loop that does not end and was dropped from the run. An earlier run that was stopped left its bug in the tree, and the full suite caught it with 194 failures before anything was committed.
 
-@@GATES@@
+**The benchmark,** `npm run bench`, default profile, before the pass (with the lien agent) and after the fixes. All 23 flows are cheaper. The first pass reported figures from the isolated profile, which are higher throughout and are not these.
+
+| Flow | Before | After | Saved |
+|---|---|---|---|
+| transfer: between holders, 4 rules, fund class | 39,329 | 37,616 | 1,713 |
+| transfer: to a new holder, 4 rules, fund class | 88,575 | 84,209 | 4,366 |
+| intent: executeTransfer through IntentExecutor | 102,023 | 100,726 | 1,297 |
+| intent: executeTransfer, the nonce next to a used one | 82,123 | 80,826 | 1,297 |
+| dvp: gated cash | 185,367 | 183,174 | 2,193 |
+| dvp: erc-3009 cash | 196,522 | 195,225 | 1,297 |
+| orders: one fill, both orders new | 191,072 | 187,048 | 4,024 |
+| orders: 100 fills in one batch | 12,742,759 | 12,281,199 | 461,560 |
+| 4626: deposit | 62,128 | 60,927 | 1,201 |
+| 4626: redeem | 42,220 | 40,010 | 2,210 |
+| 7540: requestDeposit | 135,290 | 132,479 | 2,811 |
+| 7540: settlePeriod, 1 investor | 60,521 | 57,963 | 2,558 |
+| 7540: settlePeriod, 100 investors | 60,532 | 57,974 | 2,558 |
+| 7540: claim deposit | 124,720 | 120,395 | 4,325 |
+| 7540: claimFor, 10 controllers | 657,340 | 635,060 | 22,280 |
+| signed entry: 4626 with permit | 240,152 | 237,367 | 2,785 |
+| signed exit: 4626 with permit | 122,177 | 118,342 | 3,835 |
+| distribution: claim | 82,557 | 81,757 | 800 |
+| distribution: 100 claims, one by one | 6,487,454 | 6,407,454 | 80,000 |
+| distribution: claimBatch, 100 holders | 4,938,738 | 4,813,683 | 125,055 |
+| lien: pledge | 214,937 | 213,414 | 1,523 |
+| lien: release | 30,257 | 28,265 | 1,992 |
+| lien: seize | 50,400 | 48,531 | 1,869 |
+
+**Gates.** `npx hardhat test`: 2512 passing (2278 solidity, 234 nodejs). `forge fmt`, solhint and `tsc` clean. Slither: 0 results. Halmos: 26 properties pass. Upgrade validation: 8 of 8. The reproducible build agrees (39 contracts). `Gated4626Vault` is 23,342 bytes, 1,234 under the limit, and `Gated7540Vault` 23,112. No interface id moved; `FeesWrittenOff` is pinned in `InterfaceFreeze.t.sol`.
+
+**Not done.** The pages, which do not yet say that a deposit writes lost fees off, that a registered class cannot take the rule back, or that the signed entry is guarded. The port to `paris`. The isolated test profile was not run on the last commits.
 
 ### Interfaces this would reopen
 
@@ -5453,4 +5483,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 17. An AI audit of the `paris` line (2026-11-26): the deposit order fixed, two requirements on a vault's asset stated. Open: nothing.
 18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
 19. A lien on tokens that stay with the holder (2026-11-29): `LienAgent` and `EncumbranceRule`, the row's design (a) beside the escrow. Open: whether the vaults' `maxRedeem` should know a lien (cost 3), and the steps listed as not in this one. The profile check must refuse `ExecutedOnlyRule` beside `EncumbranceRule`.
-20. A fund's count after a class dropped its rule (2026-11-29): `Fund.prune`, a dropped rule made final, or both. The owner's choice; `IFund` is frozen.
+20. A fund's count after a class dropped its rule (2026-11-29): settled, a dropped rule is final for a registered class. Open only if a recount is ever wanted: `Fund.prune`, which needs `IFund`.
