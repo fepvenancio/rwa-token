@@ -5626,6 +5626,8 @@ The benchmark, `npm run bench`, default profile, on the commit with the lien age
 
 Sizes, runtime bytes before and after: `Gated4626Vault` 22,959 to 24,236, which leaves 340 under EIP-170; `Gated7540Vault` 23,264 to 23,936; `NavDesk` 11,939 to 12,641; `ComplianceHook` 5,680 to 6,491; `Portfolio` 12,268 to 12,507; `OrderSettlement` 9,556 to 9,647; `SignedEntry` 5,585 to 5,701; `Distributor` 5,434 to 5,155. Creation code: `Gated4626Vault` 45,660 and `Gated7540Vault` 43,874, of 49,152. The 4626 has little room left on this line, and the next change to it has to find its bytes first.
 
+Planted bugs on this line: 27 of `main`'s, one at a time, each against the tests of its area, with the signature one planted in the memory form. 26 fail at least one test. The one left alive is the one left alive on `main`, the write-off's guard for a vault that still has holders. The 28th of `main`'s list was not run here.
+
 ### Interfaces this would reopen
 
 `IDistributor` (E2). New interfaces only for E3, E7 (`ILienVault`; with the escrow there is no rule and no reason code) and E8. E1, E4, E5, E6, E13 and E14 reopen none.
