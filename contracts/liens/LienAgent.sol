@@ -139,8 +139,8 @@ contract LienAgent is ILienAgent {
   }
 
   /**
-   * @notice Adds to a holder's pledged total, or reverts if a lien would not hold on the token or the holder's
-   *         balance does not cover the total
+   * @notice Adds to a holder's pledged total, or reverts if a lien would not hold on the token, the token says the
+   *         holder cannot send, or the holder's balance does not cover the total
    * @param _token The token
    * @param _pledgor The holder
    * @param _amount The amount to add
@@ -151,6 +151,8 @@ contract LienAgent is ILienAgent {
     uint256 _amount
   ) internal {
     if (!_isEnforced(_token)) revert LienAgent_NotEnforced(_token);
+    // A holder the token would not let send opens no lien: the token's agent stops it first, then acts on it.
+    if (!IPolicyGated(_token).canSend(_pledgor)) revert LienAgent_CannotSend(_pledgor);
     uint256 _pledged = pledgedOf[_token][_pledgor];
     uint256 _balance = IERC20(_token).balanceOf(_pledgor);
     uint256 _unpledged = _balance > _pledged ? _balance - _pledged : 0;

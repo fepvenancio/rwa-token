@@ -125,6 +125,12 @@ interface ILienAgent {
   error LienAgent_NotEnforced(address _token);
 
   /**
+   * @notice Thrown when a holder pledges while the token says it cannot send
+   * @param _pledgor The holder
+   */
+  error LienAgent_CannotSend(address _pledgor);
+
+  /**
    * @notice Thrown when a holder pledges more than the part of its balance that is not pledged yet
    * @param _pledgor The holder
    * @param _amount The amount it tried to pledge
@@ -148,9 +154,13 @@ interface ILienAgent {
 
   /**
    * @notice Pledges part of the caller's balance to a beneficiary, under a new lien
-   * @dev Nothing moves, so a holder inside a lockup can pledge. Reverts unless `isEnforced(_token)`, and unless the
-   *      caller's balance covers what it has pledged already and `_amount`. A frozen amount is not counted: a lien
-   *      and a frozen amount overlap, and a seizure cannot take frozen tokens
+   * @dev Nothing moves. Reverts unless `isEnforced(_token)`, unless the token's `canSend` is true for the caller, and
+   *      unless the caller's balance covers what it has pledged already and `_amount`. So no lien is opened while the
+   *      token is paused, or by a holder that is frozen, blocked or inside a lockup: a lien binds the token's own
+   *      agent and burner until it is cancelled, and a holder they are about to act on must not be able to open one.
+   *      A frozen amount is not counted: a lien and a frozen amount overlap, and a seizure cannot take frozen tokens.
+   *      On a token whose policy refuses every plain transfer, as `ExecutedOnlyRule` does, a pledge is taken and no
+   *      seizure ever passes: such a token must not be given this contract
    * @param _token The token
    * @param _amount The amount, not zero
    * @param _beneficiary Who decides over it, not zero and not this contract
@@ -163,7 +173,7 @@ interface ILienAgent {
   ) external returns (uint256 _lienId);
 
   /**
-   * @notice Adds to a lien, under the two checks of `pledge`. Only its pledgor
+   * @notice Adds to a lien, under the checks of `pledge`. Only its pledgor
    * @param _lienId The lien
    * @param _amount The amount to add, not zero
    */

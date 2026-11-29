@@ -21,8 +21,10 @@ import {Fund} from 'contracts/fund/Fund.sol';
 import {PolicyRegistry} from 'contracts/governance/PolicyRegistry.sol';
 import {ComplianceHook} from 'contracts/hooks/ComplianceHook.sol';
 import {CredentialRule} from 'contracts/hooks/rules/CredentialRule.sol';
+import {ExecutedOnlyRule} from 'contracts/hooks/rules/ExecutedOnlyRule.sol';
 import {FundHoldersRule} from 'contracts/hooks/rules/FundHoldersRule.sol';
 import {HolderRestrictionRule} from 'contracts/hooks/rules/HolderRestrictionRule.sol';
+import {MinPositionRule} from 'contracts/hooks/rules/MinPositionRule.sol';
 import {CredentialRegistry} from 'contracts/identity/CredentialRegistry.sol';
 import {LienAgent} from 'contracts/liens/LienAgent.sol';
 import {Gated721} from 'contracts/tokens/Gated721.sol';
@@ -94,6 +96,12 @@ contract ReenteringLienToken {
     address
   ) external pure returns (uint256 _balance) {
     _balance = 1000;
+  }
+
+  function canSend(
+    address
+  ) external pure returns (bool _allowed) {
+    _allowed = true;
   }
 
   function canTransferWithReason(
@@ -373,9 +381,62 @@ contract LienAgent_Pledge is LienAgentTest {
     assertEq(_liens.lienCount(), 2);
   }
 
-  function test_AHolderInsideItsLockupCanPledge() public {
+  /// @notice Neither a new lien nor more on the one it has, and the books stay as they were
+  function _assertAliceCannotPledge(
+    uint256 _lienId
+  ) internal {
+    bytes memory _error = abi.encodeWithSelector(ILienAgent.LienAgent_CannotSend.selector, _alice);
+    assertFalse(_token.canSend(_alice));
+    vm.startPrank(_alice);
+    vm.expectRevert(_error);
+    _liens.pledge(address(_token), 1, _lenderOne);
+    vm.expectRevert(_error);
+    _liens.pledge(address(_token), 1, _alice);
+    vm.expectRevert(_error);
+    _liens.increase(_lienId, 1);
+    vm.stopPrank();
+    assertEq(_liens.pledgedOf(address(_token), _alice), 400e18);
+    assertEq(_liens.lienCount(), 1);
+  }
+
+  function test_NoLienIsOpenedWhileTheTokenIsPaused() public {
+    uint256 _lienId = _pledge(_lenderOne, 400e18);
+    vm.prank(_guardian);
+    _token.pause();
+    _assertAliceCannotPledge(_lienId);
+    _token.unpause();
+    _pledge(_lenderOne, 1);
+  }
+
+  function test_AFrozenHolderOpensNoLien() public {
+    uint256 _lienId = _pledge(_lenderOne, 400e18);
+    vm.prank(_agent);
+    _restriction.setFrozen(address(_token), _alice, true);
+    _assertAliceCannotPledge(_lienId);
+    vm.prank(_agent);
+    _restriction.setFrozen(address(_token), _alice, false);
+    _pledge(_lenderOne, 1);
+  }
+
+  function test_AHolderWhoseCredentialIsBlockedOpensNoLien() public {
+    uint256 _lienId = _pledge(_lenderOne, 400e18);
+    _creds.setStatus(_alice, ICredentialRegistry.Status.BLOCKED);
+    _assertAliceCannotPledge(_lienId);
+  }
+
+  function test_AHolderInsideItsLockupOpensNoLienUntilItEnds() public {
+    uint256 _lienId = _pledge(_lenderOne, 400e18);
     vm.prank(_agent);
     _restriction.setLockup(address(_token), _alice, block.timestamp + 365 days);
+    _assertAliceCannotPledge(_lienId);
+    vm.warp(block.timestamp + 365 days);
+    _pledge(_lenderOne, 1);
+  }
+
+  function test_AFrozenAmountAloneDoesNotStopAPledge() public {
+    vm.prank(_agent);
+    _token.setFrozenTokens(_alice, _HELD);
+    assertTrue(_token.canSend(_alice));
     uint256 _lienId = _pledge(_lenderOne, 400e18);
     _assertLien(_lienId, _lenderOne, 400e18);
   }
@@ -690,10 +751,10 @@ contract LienAgent_Beneficiary is LienAgentTest {
     assertEq(_token.balanceOf(_lenderOne), 400e18);
   }
 
-  function test_ALockedHolderThatPledgesToAnAccompliceDoesNotGetOut() public {
+  function test_AHolderLockedAfterItPledgedToAnAccompliceDoesNotGetOut() public {
+    uint256 _three = _pledge(_bob, 300e18);
     vm.prank(_agent);
     _restriction.setLockup(address(_token), _alice, block.timestamp + 365 days);
-    uint256 _three = _pledge(_bob, 300e18);
     vm.expectRevert(_refused(Reasons.LOCKED_UP));
     vm.prank(_bob);
     _liens.seize(_three, 300e18);
@@ -814,6 +875,34 @@ contract LienAgent_Enforcement is LienAgentTest {
     vm.expectRevert(abi.encodeWithSelector(ILienAgent.LienAgent_NoLien.selector, _one));
     vm.prank(_lenderOne);
     _liens.seize(_one, 1);
+  }
+
+  function test_AHolderTheAgentFrozeCannotPledgeAgainBetweenTheCancelAndTheForcedTransfer() public {
+    vm.prank(_guardian);
+    _token.pause();
+    _creds.setStatus(_alice, ICredentialRegistry.Status.BLOCKED);
+    vm.startPrank(_agent);
+    _restriction.setFrozen(address(_token), _alice, true);
+    _token.setFrozenTokens(_alice, _HELD);
+    _liens.cancel(_one);
+    vm.stopPrank();
+
+    // The holder's turn, between the agent's two transactions: to itself, to a lender, in one unit or in all.
+    bytes memory _error = abi.encodeWithSelector(ILienAgent.LienAgent_CannotSend.selector, _alice);
+    vm.startPrank(_alice);
+    vm.expectRevert(_error);
+    _liens.pledge(address(_token), _HELD, _alice);
+    vm.expectRevert(_error);
+    _liens.pledge(address(_token), 1, _lenderOne);
+    vm.stopPrank();
+    assertEq(_liens.pledgedOf(address(_token), _alice), 0);
+
+    vm.prank(_agent);
+    _token.forcedTransfer(_alice, _quarantine, _HELD / 2);
+    vm.prank(_burner);
+    _token.burn(_alice, _HELD / 2);
+    assertEq(_token.balanceOf(_alice), 0);
+    assertEq(_token.balanceOf(_quarantine), _HELD / 2);
   }
 
   function test_TheBurnerCannotBurnPledgedTokensUntilTheLienIsCancelled() public {
@@ -1130,6 +1219,119 @@ contract LienAgent_FundClass is LienAgentTest {
 }
 
 /// @notice Calls the lien agent and the token at random, as three holders, the token's agent and its burner
+/// @notice A seizure on a token with a minimum position: the forced transfer's exemption from it opens nothing
+contract LienAgent_MinPosition is LienAgentTest {
+  uint256 internal constant _MIN = 100e18;
+
+  MinPositionRule internal _minimum;
+  GatedToken internal _sized;
+
+  function setUp() public override {
+    super.setUp();
+    _minimum = new MinPositionRule();
+    _registry.attest(address(_minimum).codehash, IPolicyRegistry.AttestKind.RULE, '');
+    IComplianceRule[] memory _list = new IComplianceRule[](4);
+    _list[0] = _rule;
+    _list[1] = _minimum;
+    _list[2] = _restriction;
+    _list[3] = _liens.RULE();
+    _sized = _newToken('gSIZED', _list);
+    _sized.grantRole(_AGENT_ROLE, address(_liens));
+    _minimum.setMinPosition(address(_sized), _MIN);
+    _sized.mint(_alice, _HELD);
+  }
+
+  function _pledgeSized(
+    uint256 _amount
+  ) internal returns (uint256 _lienId) {
+    vm.prank(_alice);
+    _lienId = _liens.pledge(address(_sized), _amount, _lenderOne);
+  }
+
+  function test_ASeizureThatWouldLeaveThePledgorWithDustIsRefused() public {
+    uint256 _lienId = _pledgeSized(_HELD - _MIN + 1);
+    vm.startPrank(_lenderOne);
+    vm.expectRevert(_refused(Reasons.BELOW_MIN_POSITION));
+    _liens.seize(_lienId, _HELD - _MIN + 1);
+    assertEq(_sized.balanceOf(_alice), _HELD);
+    assertEq(_liens.lienOf(_lienId).amount, _HELD - _MIN + 1);
+
+    // One unit less leaves the pledgor exactly the minimum.
+    _liens.seize(_lienId, _HELD - _MIN);
+    vm.stopPrank();
+    assertEq(_sized.balanceOf(_alice), _MIN);
+    assertEq(_sized.balanceOf(_lenderOne), _HELD - _MIN);
+    assertEq(_liens.pledgedOf(address(_sized), _alice), 1);
+  }
+
+  function test_ABeneficiaryThatHoldsNothingCannotSeizeLessThanTheMinimum() public {
+    uint256 _lienId = _pledgeSized(_HELD);
+    vm.startPrank(_lenderOne);
+    vm.expectRevert(_refused(Reasons.BELOW_MIN_POSITION));
+    _liens.seize(_lienId, _MIN - 1);
+    assertEq(_sized.balanceOf(_lenderOne), 0);
+    _liens.seize(_lienId, _MIN);
+    // It holds the minimum now, so a smaller amount lands.
+    _liens.seize(_lienId, 1);
+    vm.stopPrank();
+    assertEq(_sized.balanceOf(_lenderOne), _MIN + 1);
+  }
+
+  function test_ASeizureOfThePledgorsWholeBalanceLeavesNoDust() public {
+    uint256 _lienId = _pledgeSized(_HELD);
+    vm.prank(_lenderOne);
+    _liens.seize(_lienId, _HELD);
+    assertEq(_sized.balanceOf(_alice), 0);
+    assertEq(_sized.balanceOf(_lenderOne), _HELD);
+  }
+
+  function test_APledgeBelowTheMinimumIsTakenAndStaysWithThePledgor() public {
+    uint256 _lienId = _pledgeSized(_MIN - 1);
+    vm.expectRevert(_refused(Reasons.BELOW_MIN_POSITION));
+    vm.prank(_lenderOne);
+    _liens.seize(_lienId, _MIN - 1);
+    // The pledgor moves the rest only down to the lien, and the minimum is the larger bound here.
+    vm.startPrank(_alice);
+    vm.expectRevert(_rejected(Reasons.BELOW_MIN_POSITION));
+    _sized.transfer(_bob, _HELD - _MIN + 1);
+    _sized.transfer(_bob, _HELD - _MIN);
+    vm.stopPrank();
+  }
+}
+
+/// @notice A stated limit: a token whose policy refuses every plain transfer takes a pledge that can never be seized
+contract LienAgent_ExecutedOnly is LienAgentTest {
+  function test_TheLimit_ATokenThatRefusesPlainTransfersTakesAPledgeNobodyCanSeize() public {
+    ExecutedOnlyRule _executedOnly = new ExecutedOnlyRule();
+    _registry.attest(address(_executedOnly).codehash, IPolicyRegistry.AttestKind.RULE, '');
+    IComplianceRule[] memory _list = new IComplianceRule[](4);
+    _list[0] = _rule;
+    _list[1] = _restriction;
+    _list[2] = _executedOnly;
+    _list[3] = _liens.RULE();
+    GatedToken _executed = _newToken('gEXEC', _list);
+    _executed.grantRole(_AGENT_ROLE, address(_liens));
+    _executed.mint(_alice, _HELD);
+
+    assertTrue(_liens.isEnforced(address(_executed)));
+    vm.prank(_alice);
+    uint256 _lienId = _liens.pledge(address(_executed), 400e18, _lenderOne);
+    vm.startPrank(_lenderOne);
+    vm.expectRevert(_refused(Reasons.KIND_NOT_ALLOWED));
+    _liens.seize(_lienId, 400e18);
+    // The beneficiary can still free it, and the token's agent can still close it.
+    _liens.release(_lienId, 100e18);
+    vm.stopPrank();
+    vm.prank(_agent);
+    _liens.cancel(_lienId);
+    assertEq(_liens.pledgedOf(address(_executed), _alice), 0);
+    assertEq(_executed.balanceOf(_alice), _HELD);
+  }
+}
+
+/// @dev Every call is tried and may be refused: the handler offers amounts one above what is allowed, and ids one past
+///      the last. `executed` counts the calls that went through, and the test's `afterInvariant` asserts that each
+///      kind did in every run, so a change that turned one into a silent no-op would fail
 contract LienAgentHandler is Test {
   LienAgent internal immutable _LIENS;
   GatedToken internal immutable _TOKEN;
@@ -1137,8 +1339,7 @@ contract LienAgentHandler is Test {
   address internal immutable _BURNER;
   address[3] internal _actors;
   uint256 public burned;
-  uint256 public seized;
-  uint256 public moved;
+  mapping(bytes32 _action => uint256 _count) public executed;
 
   constructor(
     LienAgent _liens,
@@ -1160,54 +1361,68 @@ contract LienAgentHandler is Test {
     uint256 _amount
   ) external {
     address _pledgor = _actors[_who % 3];
-    _amount = bound(_amount, 0, _TOKEN.balanceOf(_pledgor));
+    _amount = bound(_amount, 0, _unpledged(_pledgor) + 1);
     vm.prank(_pledgor);
-    try _LIENS.pledge(address(_TOKEN), _amount, _actors[_to % 3]) {} catch {}
+    try _LIENS.pledge(address(_TOKEN), _amount, _actors[_to % 3]) {
+      ++executed['pledge'];
+    } catch {}
   }
 
   function increase(
-    uint256 _lienId,
+    uint256 _seed,
     uint256 _amount
   ) external {
-    ILienAgent.Lien memory _lien = _lienAt(_lienId);
+    (uint256 _lienId, ILienAgent.Lien memory _lien) = _lienAt(_seed);
+    _amount = bound(_amount, 0, _unpledged(_lien.pledgor) + 1);
     vm.prank(_lien.pledgor);
-    try _LIENS.increase(_idAt(_lienId), bound(_amount, 0, _TOKEN.balanceOf(_lien.pledgor))) {} catch {}
+    try _LIENS.increase(_lienId, _amount) {
+      ++executed['increase'];
+    } catch {}
   }
 
   function release(
-    uint256 _lienId,
+    uint256 _seed,
     uint256 _amount
   ) external {
-    ILienAgent.Lien memory _lien = _lienAt(_lienId);
+    (uint256 _lienId, ILienAgent.Lien memory _lien) = _lienAt(_seed);
+    _amount = bound(_amount, 0, _lien.amount + 1);
     vm.prank(_lien.beneficiary);
-    try _LIENS.release(_idAt(_lienId), bound(_amount, 0, _lien.amount + 1)) {} catch {}
+    try _LIENS.release(_lienId, _amount) {
+      ++executed['release'];
+    } catch {}
   }
 
   function seize(
-    uint256 _lienId,
+    uint256 _seed,
     uint256 _amount
   ) external {
-    ILienAgent.Lien memory _lien = _lienAt(_lienId);
+    (uint256 _lienId, ILienAgent.Lien memory _lien) = _lienAt(_seed);
     _amount = bound(_amount, 0, _lien.amount + 1);
     vm.prank(_lien.beneficiary);
-    try _LIENS.seize(_idAt(_lienId), _amount) {
-      seized += _amount;
+    try _LIENS.seize(_lienId, _amount) {
+      ++executed['seize'];
     } catch {}
   }
 
   function assign(
-    uint256 _lienId,
+    uint256 _seed,
     uint256 _to
   ) external {
-    vm.prank(_lienAt(_lienId).beneficiary);
-    try _LIENS.assign(_idAt(_lienId), _actors[_to % 3]) {} catch {}
+    (uint256 _lienId, ILienAgent.Lien memory _lien) = _lienAt(_seed);
+    vm.prank(_lien.beneficiary);
+    try _LIENS.assign(_lienId, _actors[_to % 3]) {
+      ++executed['assign'];
+    } catch {}
   }
 
   function cancel(
-    uint256 _lienId
+    uint256 _seed
   ) external {
+    (uint256 _lienId,) = _lienAt(_seed);
     vm.prank(_AGENT);
-    try _LIENS.cancel(_idAt(_lienId)) {} catch {}
+    try _LIENS.cancel(_lienId) {
+      ++executed['cancel'];
+    } catch {}
   }
 
   /// @notice A holder tries to move any part of its balance, pledged or not
@@ -1220,7 +1435,7 @@ contract LienAgentHandler is Test {
     _amount = bound(_amount, 0, _TOKEN.balanceOf(_holder));
     vm.prank(_holder);
     try _TOKEN.transfer(_actors[_to % 3], _amount) {
-      moved += _amount;
+      ++executed['transfer'];
     } catch {}
   }
 
@@ -1233,7 +1448,9 @@ contract LienAgentHandler is Test {
     address _holder = _actors[_who % 3];
     _amount = bound(_amount, 0, _TOKEN.balanceOf(_holder));
     vm.prank(_AGENT);
-    try _TOKEN.forcedTransfer(_holder, _actors[_to % 3], _amount) {} catch {}
+    try _TOKEN.forcedTransfer(_holder, _actors[_to % 3], _amount) {
+      ++executed['force'];
+    } catch {}
   }
 
   /// @notice The token's burner tries to burn any part of a holder's balance
@@ -1246,19 +1463,22 @@ contract LienAgentHandler is Test {
     vm.prank(_BURNER);
     try _TOKEN.burn(_holder, _amount) {
       burned += _amount;
+      ++executed['burn'];
     } catch {}
   }
 
-  function _idAt(
-    uint256 _seed
-  ) internal view returns (uint256 _lienId) {
-    _lienId = bound(_seed, 0, _LIENS.lienCount() + 1);
+  function _unpledged(
+    address _holder
+  ) internal view returns (uint256 _amount) {
+    _amount = _TOKEN.balanceOf(_holder) - _LIENS.pledgedOf(address(_TOKEN), _holder);
   }
 
+  /// @dev Read before any prank: a view call would consume it, and the call under test would come from the handler
   function _lienAt(
     uint256 _seed
-  ) internal view returns (ILienAgent.Lien memory _lien) {
-    _lien = _LIENS.lienOf(_idAt(_seed));
+  ) internal view returns (uint256 _lienId, ILienAgent.Lien memory _lien) {
+    _lienId = bound(_seed, 0, _LIENS.lienCount() + 1);
+    _lien = _LIENS.lienOf(_lienId);
   }
 }
 
@@ -1299,5 +1519,14 @@ contract LienAgent_Invariant is LienAgentTest {
     assertEq(_token.balanceOf(address(_liens)), 0);
     assertEq(_held, 3 * _HELD - _handler.burned());
     assertEq(_token.totalSupply(), 3 * _HELD - _handler.burned());
+  }
+
+  /// @dev Non-vacuity: every kind of call must go through at least once in every run
+  function afterInvariant() external view {
+    string[9] memory _actions =
+      ['pledge', 'increase', 'release', 'seize', 'assign', 'cancel', 'transfer', 'force', 'burn'];
+    for (uint256 _i; _i < _actions.length; ++_i) {
+      assertGt(_handler.executed(bytes32(bytes(_actions[_i]))), 0, _actions[_i]);
+    }
   }
 }
