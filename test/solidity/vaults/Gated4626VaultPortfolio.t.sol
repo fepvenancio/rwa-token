@@ -1663,6 +1663,24 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     }
     assertEq(_vault.feesOwed(), 0);
   }
+
+  /// @dev An emptied vault whose unpaid fees exceed what remains in the portfolio must not admit a new depositor whose
+  ///      principal would immediately cover those fees
+  function test_ResidualFeesOwedAboveValueStopsNewDepositsWhenEmpty() external {
+    _charge();
+    vm.warp(block.timestamp + _YEAR);
+    _vault.accrue();
+    assertGt(_vault.feesOwed(), 0);
+    vm.prank(_alice);
+    _vault.redeem(_shares, _alice, _alice);
+    assertEq(_vault.totalSupply(), 0);
+    // Simulate a portfolio loss leaving less than the unpaid fees.
+    uint256 _idle = _asset.balanceOf(address(_portfolio));
+    _allocate(_idle);
+    _target.lose(_idle);
+    assertEq(_portfolio.pricedValue(), 0);
+    assertEq(_vault.maxDeposit(_bob), 0);
+  }
 }
 
 contract Gated4626VaultPortfolio_Storage is Gated4626VaultPortfolioTest {

@@ -341,7 +341,7 @@ contract OrderSettlement is AccessControl, Pausable, ReentrancyGuardTransient, E
     bytes memory _returned
   ) internal view returns (bool _yes) {
     if (_returned.length == 0) return _token.code.length != 0;
-    _yes = _returned.length == 32 && abi.decode(_returned, (bool));
+    _yes = _returned.length == 32 && bytes32(_returned) == bytes32(uint256(1));
   }
 
   /**

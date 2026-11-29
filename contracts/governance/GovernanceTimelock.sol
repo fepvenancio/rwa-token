@@ -75,4 +75,11 @@ contract GovernanceTimelock is TimelockController, IGovernanceTimelock {
     super.updateDelay(_newDelay);
     if (_newDelay < _MIN_DELAY) revert GovernanceTimelock_DelayBelowFloor(_newDelay, _MIN_DELAY);
   }
+
+  /// @inheritdoc TimelockController
+  function supportsInterface(
+    bytes4 _interfaceId
+  ) public view override returns (bool _supported) {
+    _supported = _interfaceId == type(IGovernanceTimelock).interfaceId || super.supportsInterface(_interfaceId);
+  }
 }

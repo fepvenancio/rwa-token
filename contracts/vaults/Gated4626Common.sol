@@ -189,7 +189,9 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     IPortfolio _portfolio = IPortfolio($.portfolio);
     if (address(_portfolio) == address(0)) return false;
     if (!_priceFresh(_portfolio)) return true;
-    _stopped = $.last != 0 && totalSupply() >= _VIRTUAL_SHARES && _pricedValue(_portfolio) <= $.feesOwed;
+    uint256 _priced = _pricedValue(_portfolio);
+    uint256 _owed = $.feesOwed;
+    _stopped = _priced < _owed || ($.last != 0 && totalSupply() >= _VIRTUAL_SHARES && _priced == _owed);
   }
 
   /**

@@ -5,6 +5,7 @@ import {IERC4626} from '@openzeppelin/contracts/interfaces/IERC4626.sol';
 import {IERC20} from '@openzeppelin/contracts/token/ERC20/IERC20.sol';
 import {IERC20Permit} from '@openzeppelin/contracts/token/ERC20/extensions/IERC20Permit.sol';
 import {SafeERC20} from '@openzeppelin/contracts/token/ERC20/utils/SafeERC20.sol';
+import {ReentrancyGuardTransient} from '@openzeppelin/contracts/utils/ReentrancyGuardTransient.sol';
 import {EIP712} from '@openzeppelin/contracts/utils/cryptography/EIP712.sol';
 import {SignatureChecker} from '@openzeppelin/contracts/utils/cryptography/SignatureChecker.sol';
 
@@ -17,7 +18,7 @@ import {ISignedEntry} from 'interfaces/ISignedEntry.sol';
  * @notice Lets an investor enter a vault with one signature while a relayer pays the gas, as specified in `ISignedEntry`
  * @dev Immutable, with no roles. Anyone can deploy and run one, and a vault's policy decides whether to accept it as a payer
  */
-contract SignedEntry is EIP712, ISignedEntry {
+contract SignedEntry is EIP712, ReentrancyGuardTransient, ISignedEntry {
   using SafeERC20 for IERC20;
 
   /// @notice The EIP-712 type of what the investor signs
@@ -42,7 +43,7 @@ contract SignedEntry is EIP712, ISignedEntry {
     uint8 _v,
     bytes32 _r,
     bytes32 _s
-  ) external returns (uint256 _shares) {
+  ) external nonReentrant returns (uint256 _shares) {
     bytes32 _hash = _accept(_entry, _entrySig);
     IERC20 _asset = IERC20(IERC4626(_entry.vault).asset());
     // Anyone can submit a signed permit first, and that must not stop the entry: only the allowance matters.
@@ -60,7 +61,7 @@ contract SignedEntry is EIP712, ISignedEntry {
     Entry calldata _entry,
     bytes calldata _entrySig,
     bytes calldata _cashSig
-  ) external returns (uint256 _shares) {
+  ) external nonReentrant returns (uint256 _shares) {
     bytes32 _hash = _accept(_entry, _entrySig);
     IERC20 _asset = IERC20(IERC4626(_entry.vault).asset());
     IERC3009(address(_asset))

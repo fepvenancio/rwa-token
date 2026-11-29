@@ -113,6 +113,8 @@ abstract contract PolicyGatedERC20Upgradeable is ERC20PermitUpgradeable, PolicyG
     address _to,
     uint256 _amount
   ) public virtual onlyRole(AGENT_ROLE) returns (bool _result) {
+    if (_from == address(0)) revert ERC20InvalidSender(address(0));
+    if (_to == address(0)) revert ERC20InvalidReceiver(address(0));
     _releaseFrozen(_from, _amount);
     _moveAs(_from, _to, _amount, IERC8473Policy.TransferKind.FORCED, bytes32(0), 0);
     // Emitted after the hook's afterTransfer: re-entry is blocked by `_move`'s guard and the hook is attested.

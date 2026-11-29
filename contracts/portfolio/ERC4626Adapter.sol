@@ -86,7 +86,7 @@ contract ERC4626Adapter is IERC4626Adapter {
 
   /// @inheritdoc IAdapter
   function riskIds() external view returns (bytes32[] memory _ids) {
-    bool _shared = SHARED_RISK_ID != bytes32(0);
+    bool _shared = SHARED_RISK_ID != bytes32(0) && SHARED_RISK_ID != RISK_ID;
     _ids = new bytes32[](_shared ? 2 : 1);
     _ids[0] = RISK_ID;
     if (_shared) _ids[1] = SHARED_RISK_ID;

@@ -201,4 +201,8 @@ contract GovernanceTimelockUnitTest is Test {
     _timelock.revokeRole(_canceller, _governance);
     assertFalse(_timelock.hasRole(_canceller, _governance));
   }
+
+  function test_ItAnswersItsInterfaceId() external view {
+    assertTrue(_timelock.supportsInterface(type(IGovernanceTimelock).interfaceId));
+  }
 }
