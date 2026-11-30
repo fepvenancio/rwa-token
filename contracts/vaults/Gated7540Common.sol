@@ -59,6 +59,8 @@ abstract contract Gated7540Common is GatedVaultBase {
    * @param requests Each controller's request on each side (true is the deposit side)
    * @param books Each period's totals on each side
    * @param operators Operator approvals per controller
+   * @param next Each controller's request in the open period while its main request is in the closed one: only its
+   *        period and its pending amount are used. Appended, so the layout before it is unchanged
    * @custom:storage-location erc7201:gated.storage.Gated7540Vault
    */
   struct Gated7540Storage {
@@ -75,6 +77,7 @@ abstract contract Gated7540Common is GatedVaultBase {
     mapping(address _controller => mapping(bool _isDeposit => Request _request)) requests;
     mapping(uint256 _period => mapping(bool _isDeposit => Book _book)) books;
     mapping(address _controller => mapping(address _operator => bool _approved)) operators;
+    mapping(address _controller => mapping(bool _isDeposit => Request _request)) next;
   }
 
   /// @notice The role allowed to close and settle periods
@@ -90,25 +93,25 @@ abstract contract Gated7540Common is GatedVaultBase {
     0x2cc225a2bfbd5a47b58fbfec984f4f856b2fa5e8b68081e6d3300ec76f5f3900;
 
   /**
-   * @notice Writes a controller's request
+   * @notice Writes a controller's request, and clears its second request when the read folded it in
    * @param _controller The controller
    * @param _isDeposit True on the deposit side
    * @param _r The request
+   * @param _folded Whether `_roll` folded the second request into `_r`
    */
   function _store(
     address _controller,
     bool _isDeposit,
-    Request memory _r
+    Request memory _r,
+    bool _folded
   ) internal {
-    _getGated7540Storage().requests[_controller][_isDeposit] = _r;
+    Gated7540Storage storage $ = _getGated7540Storage();
+    $.requests[_controller][_isDeposit] = _r;
+    if (_folded) delete $.next[_controller][_isDeposit];
   }
 
   /**
-   * @notice A controller's request with every settled period rolled into its claimable amounts. A settlement that took part
-   *         of a period's redemptions rolls that part, and what is left moves to the next period, so a controller that
-   *         waited walks one period at a time until the first that filled it
-   * @dev What each controller carries rounds down, so the parts sum to no more than the next period's book holds, and a
-   *      reject of one cannot underflow it. What is owed rounds down too, so it sums to no more than the assets
+   * @notice A controller's request with every settled period rolled into its claimable amounts, as `_roll` reads it
    * @param _controller The controller
    * @param _isDeposit True on the deposit side
    * @return _r The request
@@ -117,13 +120,44 @@ abstract contract Gated7540Common is GatedVaultBase {
     address _controller,
     bool _isDeposit
   ) internal view returns (Request memory _r) {
+    (_r,,) = _roll(_controller, _isDeposit);
+  }
+
+  /**
+   * @notice A controller's request with every settled period rolled into its claimable amounts. A settlement that took part
+   *         of a period's redemptions rolls that part, and what is left moves to the next period, so a controller that
+   *         waited walks one period at a time until the first that filled it
+   * @dev What each controller carries rounds down, so the parts sum to no more than the next period's book holds, and a
+   *      reject of one cannot underflow it. What is owed rounds down too, so it sums to no more than the assets. The
+   *      second request, in the period after the main one, is folded in at the top of a pass once the main request has
+   *      no period left or has reached its period, before that period is settled: a carried part and the second then
+   *      settle together, and both of two settled periods settle in one walk
+   * @param _controller The controller
+   * @param _isDeposit True on the deposit side
+   * @return _r The request
+   * @return _later The second request's pending amount, when it was not folded in
+   * @return _folded Whether the second request was folded into `_r`
+   */
+  function _roll(
+    address _controller,
+    bool _isDeposit
+  ) internal view returns (Request memory _r, uint128 _later, bool _folded) {
     Gated7540Storage storage $ = _getGated7540Storage();
     _r = $.requests[_controller][_isDeposit];
-    if (_r.period == 0) return _r;
+    Request storage _next = $.next[_controller][_isDeposit];
+    uint64 _nextPeriod = _next.period;
+    _later = _next.pending;
     uint64 _settled = $.settledPeriod;
     // The walk is one controller's own request, so a revert in it could only fail that controller's own call.
     // aderyn-ignore-next-line(require-revert-in-loop)
-    while (_r.period != 0 && _r.period <= _settled) {
+    while (true) {
+      if (_later != 0 && (_r.period == 0 || _r.period == _nextPeriod)) {
+        _r.period = _nextPeriod;
+        _r.pending += _later;
+        _later = 0;
+        _folded = true;
+      }
+      if (_r.period == 0 || _r.period > _settled) break;
       Book storage _book = $.books[_r.period][_isDeposit];
       uint128 _bookPaid = _book.paid;
       uint128 _bookOwed = _book.owed;

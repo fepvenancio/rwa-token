@@ -687,6 +687,9 @@ contract NavDesk_Stuck is NavDeskTest {
     vm.expectRevert(_unauthorized(_caller));
     vm.prank(_caller);
     _desk.recoverRequest(_alice, _bob);
+    vm.expectRevert(_unauthorized(_caller));
+    vm.prank(_caller);
+    _desk.recoverDepositRequest(_bob, _alice);
   }
 
   function test_WhileAProposalIsPending_NothingIsReleased() external {
@@ -719,6 +722,18 @@ contract NavDesk_Stuck is NavDeskTest {
     vm.prank(_agent);
     _desk.refundRequest(_bob, true);
     assertEq(_asset.balanceOf(_bob), _before + 300);
+    assertEq(_vault.pendingDepositRequest(0, _bob), 0);
+  }
+
+  function test_ADepositIsRecovered() external {
+    _pastMaxAge();
+    address _treasury = makeAddr('treasury');
+    _creds.set(_treasury, uint64(block.timestamp + 3650 days), Quals.KYC, 0);
+    vm.expectEmit(address(_desk));
+    emit INavDesk.RequestReleased(_bob, true, _treasury);
+    vm.prank(_agent);
+    _desk.recoverDepositRequest(_bob, _treasury);
+    assertEq(_asset.balanceOf(_treasury), 300);
     assertEq(_vault.pendingDepositRequest(0, _bob), 0);
   }
 

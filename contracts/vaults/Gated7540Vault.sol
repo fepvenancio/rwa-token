@@ -198,6 +198,16 @@ contract Gated7540Vault is
     _toSettlement();
   }
 
+  /// @inheritdoc IGated7540Vault
+  // The target is SETTLEMENT_LOGIC, an immutable this implementation's constructor creates: no caller chooses it.
+  // aderyn-ignore-next-line(delegate-call-unchecked-address)
+  function recoverDepositRequest(
+    address,
+    address
+  ) external {
+    _toSettlement();
+  }
+
   /// @inheritdoc IERC7540Operator
   function setOperator(
     address _operator,
@@ -316,7 +326,8 @@ contract Gated7540Vault is
     uint256,
     address _controller
   ) external view returns (uint256 _pendingAssets) {
-    _pendingAssets = _request(_controller, true).pending;
+    (Request memory _r, uint128 _later,) = _roll(_controller, true);
+    _pendingAssets = _r.pending + _later;
   }
 
   /// @inheritdoc IERC7540Redeem
@@ -324,7 +335,8 @@ contract Gated7540Vault is
     uint256,
     address _controller
   ) external view returns (uint256 _pendingShares) {
-    _pendingShares = _request(_controller, false).pending;
+    (Request memory _r, uint128 _later,) = _roll(_controller, false);
+    _pendingShares = _r.pending + _later;
   }
 
   /**
@@ -512,7 +524,8 @@ contract Gated7540Vault is
   }
 
   /**
-   * @notice Adds to a controller's request in the open period, rolling a settled one into its claimable amounts first
+   * @notice Adds to a controller's request in the open period, rolling a settled one into its claimable amounts first.
+   *         While its main request is in the closed period, the amount goes to its second request, in the open period
    * @param _controller The controller
    * @param _amount What it gives
    * @param _isDeposit True on the deposit side
@@ -529,15 +542,20 @@ contract Gated7540Vault is
     uint128 _added = _amount.toUint128();
     if (_period == _open) {
       _req.pending += _added;
-    } else if (_period == 0) {
-      _req.period = _open;
-      _req.pending = _added;
     } else {
-      Request memory _r = _request(_controller, _isDeposit);
-      if (_r.period != 0 && _r.period != _open) revert Gated7540Vault_EarlierRequestUnsettled(_r.period);
-      _r.period = _open;
-      _r.pending += _added;
-      _store(_controller, _isDeposit, _r);
+      (Request memory _r,, bool _folded) = _roll(_controller, _isDeposit);
+      if (_r.period != 0 && _r.period != _open) {
+        // The main request is in the closed period: this one is the second, in the open period, which nobody's earlier
+        // request can make wait.
+        _store(_controller, _isDeposit, _r, _folded);
+        Request storage _next = $.next[_controller][_isDeposit];
+        _next.period = _open;
+        _next.pending += _added;
+      } else {
+        _r.period = _open;
+        _r.pending += _added;
+        _store(_controller, _isDeposit, _r, _folded);
+      }
     }
     $.books[_open][_isDeposit].paid += _added;
   }
@@ -559,7 +577,7 @@ contract Gated7540Vault is
     bool _givenPaid
   ) private returns (uint256 _paid, uint256 _owed) {
     if (_amount == 0) revert Gated7540Vault_ZeroAmount();
-    Request memory _r = _request(_controller, _isDeposit);
+    (Request memory _r,, bool _folded) = _roll(_controller, _isDeposit);
     uint256 _claimable = _givenPaid ? _r.paid : _r.owed;
     if (_amount > _claimable) revert Gated7540Vault_ExceedsClaimable(_amount, _claimable);
     if (_givenPaid) {
@@ -574,7 +592,7 @@ contract Gated7540Vault is
     _r.paid -= uint128(_paid);
     // aderyn-ignore-next-line(unsafe-casting)
     _r.owed -= uint128(_owed);
-    _store(_controller, _isDeposit, _r);
+    _store(_controller, _isDeposit, _r, _folded);
   }
 
   /**

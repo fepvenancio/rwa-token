@@ -134,7 +134,7 @@ interface ILienAgent {
    * @notice Thrown when a holder pledges more than the part of its balance that is not pledged yet
    * @param _pledgor The holder
    * @param _amount The amount it tried to pledge
-   * @param _unpledged Its balance less what it has pledged already
+   * @param _unpledged Its balance less what it has pledged already and what is frozen
    */
   error LienAgent_ExceedsUnpledged(address _pledgor, uint256 _amount, uint256 _unpledged);
 
@@ -155,10 +155,12 @@ interface ILienAgent {
   /**
    * @notice Pledges part of the caller's balance to a beneficiary, under a new lien
    * @dev Nothing moves. Reverts unless `isEnforced(_token)`, unless the token's `canSend` is true for the caller, and
-   *      unless the caller's balance covers what it has pledged already and `_amount`. So no lien is opened while the
-   *      token is paused, or by a holder that is frozen, blocked or inside a lockup: a lien binds the token's own
-   *      agent and burner until it is cancelled, and a holder they are about to act on must not be able to open one.
-   *      A frozen amount is not counted: a lien and a frozen amount overlap, and a seizure cannot take frozen tokens.
+   *      unless the caller's balance covers what it has pledged already, its frozen amount and `_amount`. So no lien is
+   *      opened while the token is paused, or by a holder that is frozen, blocked or inside a lockup: a lien binds the
+   *      token's own agent and burner until it is cancelled, and a holder they are about to act on must not be able to
+   *      open one.
+   *      A frozen amount is not pledged: the two never overlap, as `RULE` keeps a holder's balance at or above both
+   *      together, so a seizure never meets tokens that are frozen unless the agent freezes them after the pledge.
    *      On a token whose policy refuses every plain transfer, as `ExecutedOnlyRule` does, a pledge is taken and no
    *      seizure ever passes: such a token must not be given this contract
    * @param _token The token

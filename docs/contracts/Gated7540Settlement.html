@@ -156,6 +156,7 @@
         <tr><td><code>rejectDepositRequest(controller)</code></td><td><code>AGENT_ROLE</code> while the request's period is open, <code>SETTLER_ROLE</code> once it has closed</td><td>Returns the whole pending deposit to the controller. Emits <code>DepositRequestRejected</code>.</td></tr>
         <tr><td><code>rejectRedeemRequest(controller)</code></td><td>The same</td><td>Returns the whole pending redemption to the controller as a plain <span class="k k-transfer">TRANSFER</span>. Emits <code>RedeemRequestRejected</code>.</td></tr>
         <tr><td><code>recoverRedeemRequest(controller, to)</code></td><td>The same</td><td>Moves the whole pending redemption to <code>to</code> as <span class="k k-forced">FORCED</span>. Emits <code>RedeemRequestRecovered</code>.</td></tr>
+        <tr><td><code>recoverDepositRequest(controller, to)</code></td><td>The same</td><td>Pays the pending deposit's assets to <code>to</code>, which must pass the enforcement probe. Emits <code>DepositRequestRecovered</code>.</td></tr>
         <tr><td><code>recoverClaimable(controller, to)</code></td><td><code>AGENT_ROLE</code></td><td>Delivers everything claimable to <code>to</code>: shares as a forced mint, assets as a transfer. Emits <code>ClaimableRecovered</code>.</td></tr>
         <tr><td><code>templateId()</code></td><td>Anyone (read-only), directly on this contract</td><td><code>keccak256('Gated7540Settlement')</code>, not the vault's. Through a vault, the same selector answers with the vault's own.</td></tr>
       </tbody>

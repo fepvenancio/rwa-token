@@ -102,8 +102,8 @@ All six templates, [`GatedToken`](contracts/GatedToken.md), [`IntentToken`](cont
 | `Gated4626Vault` | `DEFAULT_ADMIN_ROLE` | `setPortfolio(portfolio, rate)`, `setFeeModel`, and `setMaxRate` in either direction. A portfolio or fee model must be attested (`Gated4626Vault_NotAttested`). |
 |  | `GUARDIAN_ROLE` | `setMaxRate` to the same rate or a lower one. A higher one reverts with `Gated4626Vault_Unauthorized`. |
 |  | Any account | `deposit`, `mint`, `withdraw`, `redeem`, which the rules judge as MINT and BURN. `accrue`, and `collectFees`, which pays the recipient the fee model names, not while paused. A payer or a cash receiver other than the party itself must pass the policy (`GatedVault_ThirdPartyNotEligible`). |
-| `Gated7540Vault` | `SETTLER_ROLE`<br>its `NavDesk` | `closePeriod` and `settlePeriod(nav, fee, cash, feeRecipient, redeemLimit)`. The vault takes whatever price and limit it is given and can pull from any cash account that approved it, so this role sets the price and how much of a period's redemptions it takes. Once a request's period has closed: `rejectDepositRequest`, `rejectRedeemRequest`, `recoverRedeemRequest`. These run in [`Gated7540Settlement`](contracts/Gated7540Settlement.md), on the vault's role table. |
-|  | `AGENT_ROLE` | The same three while the request's period is open; once it has closed they revert with `AccessControlUnauthorizedAccount`, and with a desk the agent goes through `NavDesk.refundRequest` and `recoverRequest`. `recoverClaimable` at any time. `forcedTransfer` out of the vault's own address takes only shares not booked to a pending redemption (`Gated7540Vault_ExceedsSurplus`), and `setFrozenTokens` refuses the vault's own address (`GatedVault_Unsupported`). |
+| `Gated7540Vault` | `SETTLER_ROLE`<br>its `NavDesk` | `closePeriod` and `settlePeriod(nav, fee, cash, feeRecipient, redeemLimit)`. The vault takes whatever price and limit it is given and can pull from any cash account that approved it, so this role sets the price and how much of a period's redemptions it takes. For the part of a request in a closed period: `rejectDepositRequest`, `rejectRedeemRequest`, `recoverRedeemRequest`, `recoverDepositRequest`. These run in [`Gated7540Settlement`](contracts/Gated7540Settlement.md), on the vault's role table. |
+|  | `AGENT_ROLE` | The same four for the part of a request in the open period; on a part in a closed period they revert with `AccessControlUnauthorizedAccount`, and with a desk the agent goes through `NavDesk.refundRequest`, `recoverRequest` and `recoverDepositRequest`. `recoverClaimable` at any time. `forcedTransfer` out of the vault's own address takes only shares not booked to a pending redemption (`Gated7540Vault_ExceedsSurplus`), and `setFrozenTokens` refuses the vault's own address (`GatedVault_Unsupported`). |
 |  | A controller or its operator | Claims: `deposit`, `mint`, `redeem`, `withdraw` (`Gated7540Vault_Unauthorized` otherwise). |
 |  | An owner, or its operator | `requestDeposit` pulling that owner's assets. `requestRedeem` taking that owner's shares, which a spender with an allowance can also do. |
 |  | Any account | `setOperator` for itself. An operator is a full delegate, so an owner should approve only someone it would trust with the assets. |
@@ -259,9 +259,10 @@ A product's pause is one check at the start of every balance movement, before th
 |  | `rejectDepositRequest` | works: it moves the asset only, no shares |
 |  | `rejectRedeemRequest` | reverts `ERC8473PolicyRejected(PAUSED)`; the shares stay in escrow |
 |  | `recoverRedeemRequest`, `recoverClaimable` | works: FORCED |
+|  | `recoverDepositRequest` | works: the recovery account passes the enforcement probe, and the asset moves outside the hook |
 |  | `deposit`, `mint` (claims) | reverts `Gated7540Vault_ControllerNotEligible(PAUSED)` |
 |  | `redeem`, `withdraw` (claims) | reverts `EnforcedPause()` |
-|  | `setOperator` | works |
+| `setOperator` | works |  |
 | `NavDesk`, its vault paused | `closePeriod` | reverts `EnforcedPause()`, from the vault |
 |  | `propose`, `accept`, `cancel` | works: none checks the pause |
 |  | `execute` | reverts `EnforcedPause()`, from the vault; the proposal stays on the table |

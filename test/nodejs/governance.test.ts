@@ -9,7 +9,7 @@ import { ROLES, RULE_ORDER } from "../../ignition/modules/roles.js";
 import { assertHandedOver, deployStack, revertOf, type Stack } from "./fixtures.js";
 
 const IMPLEMENTATION_SLOT = "0x360894a13ba1a3210667c828492db98dca3e2076cc3735a920a3ca505d382bbc";
-const ATTEST = { HOOK: 1, IMPLEMENTATION: 3 } as const;
+const ATTEST = { HOOK: 1, RULE: 2, IMPLEMENTATION: 3 } as const;
 
 /** Everything here goes through the real TimelockController: governance proposes and executes, the guardian cancels. */
 describe("governance through the timelock", async function () {
@@ -401,5 +401,28 @@ describe("governance through the timelock", async function () {
     await op.execute();
     assert.equal(await s.token.read.hasRole([ROLES.EXECUTOR, operator]), true);
     await assert.rejects(assertHandedOver(s), /holds EXECUTOR_ROLE on the intent token/);
+  });
+  /** A lien rule beside a minimum position lets a pledgor leave one free unit so no seizure passes; beside the rule that
+   * refuses plain transfers, every seizure fails. The check refuses both pairs, whatever the profile lists. */
+  it("a token listing the lien agent's rule beside MinPositionRule or ExecutedOnlyRule fails the post-deploy check", async function () {
+    const s = await networkHelpers.loadFixture(stack);
+    const agent = await viem.deployContract("LienAgent", []);
+    const lienRule = await agent.read.RULE();
+    await attest(s, lienRule, ATTEST.RULE);
+    let executedOnly = s.rules.executedOnlyRule?.address;
+    if (executedOnly === undefined) {
+      executedOnly = (await viem.deployContract("ExecutedOnlyRule", [])).address;
+      await attest(s, executedOnly, ATTEST.RULE);
+    }
+    await networkHelpers.impersonateAccount(s.timelock.address);
+    await networkHelpers.setBalance(s.timelock.address, 10n ** 18n);
+    const rules = await s.hook.read.rules([s.token.address]);
+    assert.ok(rules.some((rule) => isAddressEqual(rule, s.rules.minPositionRule!.address)));
+
+    await s.hook.write.setRules([s.token.address, [...rules, lienRule]], { account: s.timelock.address });
+    await assert.rejects(assertHandedOver(s), new RegExp(`token ${s.token.address} lists EncumbranceRule beside MinPositionRule`, "i"));
+
+    await s.hook.write.setRules([s.token.address, [s.rules.credentialRule.address, executedOnly, lienRule]], { account: s.timelock.address });
+    await assert.rejects(assertHandedOver(s), new RegExp(`token ${s.token.address} lists EncumbranceRule beside ExecutedOnlyRule`, "i"));
   });
 });

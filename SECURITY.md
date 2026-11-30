@@ -479,6 +479,10 @@ Further limits recorded during review:
   and the vault's portfolio cannot be replaced, until it pays; the council reads each target before attesting its adapter.
   The write-off is the timelock's and leaves the vault exit-only for good. Pinned by
   `test_AnAdapterOverATargetThatStopsPayingCanBeWrittenOff` and `test_APricedAdapterThatCannotPayWhatItIsWorthCanBeWrittenOff`.
+- **On a public mempool a donation can delay an adapter's removal.** `removeAdapter` needs a reported adapter empty to
+  the unit, so one unit sent to it just before a scheduled timelock call makes that call revert, and with it a
+  `migrateTo` in the same batch; the allocator brings the unit back and the call is scheduled again. On the `paris`
+  line's network, which has no public mempool, nobody sees the call before it runs.
 - **A pause stops money going out of a portfolio, not coming back.** While the vault is paused `Portfolio.allocate` and
   `GuardedAccount.execute` revert, and `deallocate` still works, for the guardian too. So a permission that pulls money back
   through `execute`, such as a target's `redeem`, waits for the unpause; no deployment profile grants one. Money a custodian
@@ -517,6 +521,17 @@ Further limits recorded during review:
   `EncumbranceRule`, a pledgor's `maxRedeem` and `maxWithdraw` count pledged shares, and a redemption of them reverts with
   `ENCUMBERED`, as a redemption below a minimum position does. With the escrow (`LienVault`) the pledged shares are not
   in the pledgor's balance, so the figures are exact.
+- **A `LienAgent` is not for a token with a minimum position or with `ExecutedOnlyRule`.** Beside `MinPositionRule` a
+  pledgor can move its free tokens down to one unit, so that a seizure of the whole lien would leave it below the minimum
+  and is refused: the lender can take the lien only down to the minimum, until the agent acts. Beside `ExecutedOnlyRule`
+  every seizure is refused, as a seizure is judged as a plain transfer. The post-deploy check refuses a token whose
+  rule list holds `EncumbranceRule` with either (`governance.test.ts`). A token that needs both a minimum and liens uses
+  the `LienVault`, which judges the holder's remainder at the pledge.
+- **A frozen amount and a lien never overlap.** A holder pledges at most its balance less what it has pledged and what is
+  frozen, and `EncumbranceRule` keeps its balance at or above both together for every kind but FORCED. So a holder cannot
+  leave a lender a lien on frozen tokens, and cannot pledge frozen tokens to stand in the burner's way. A freeze the
+  agent sets later over pledged tokens stops a seizure of that lien until it is lowered: the agent's decision
+  (`LienAgent.t.sol::test_AFreezeOverPledgedTokensStopsTheSeizureUntilLowered`).
 - **The lien vault has no sweep.** Tokens that reach it outside a pledge, a transfer by mistake or a distribution credited
   to the vault as the holder of record, stay there: no function pays out the balance above the liens. A distribution's
   list must credit pledgors from the liens. A sweep would add a function to `ILienVault`, which stays frozen.

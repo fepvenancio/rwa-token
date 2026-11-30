@@ -7,6 +7,7 @@ import {ERC165Checker} from '@openzeppelin/contracts/utils/introspection/ERC165C
 
 import {IComplianceHook} from 'interfaces/IComplianceHook.sol';
 import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
+import {IERC7943Fungible} from 'interfaces/IERC7943Fungible.sol';
 import {IEncumbranceRule} from 'interfaces/IEncumbranceRule.sol';
 import {ILienAgent} from 'interfaces/ILienAgent.sol';
 import {IPolicyGated} from 'interfaces/IPolicyGated.sol';
@@ -141,7 +142,7 @@ contract LienAgent is ILienAgent {
 
   /**
    * @notice Adds to a holder's pledged total, or reverts if a lien would not hold on the token, the token says the
-   *         holder cannot send, or the holder's balance does not cover the total
+   *         holder cannot send, or the holder's balance does not cover the total and its frozen amount
    * @param _token The token
    * @param _pledgor The holder
    * @param _amount The amount to add
@@ -156,7 +157,10 @@ contract LienAgent is ILienAgent {
     if (!IPolicyGated(_token).canSend(_pledgor)) revert LienAgent_CannotSend(_pledgor);
     uint256 _pledged = pledgedOf[_token][_pledgor];
     uint256 _balance = IERC20(_token).balanceOf(_pledgor);
-    uint256 _unpledged = _balance > _pledged ? _balance - _pledged : 0;
+    // A frozen amount is not pledged, so a lien never stands on tokens the token's agent froze.
+    uint256 _frozen = IERC7943Fungible(_token).getFrozenTokens(_pledgor);
+    uint256 _taken = _frozen > type(uint256).max - _pledged ? type(uint256).max : _pledged + _frozen;
+    uint256 _unpledged = _balance > _taken ? _balance - _taken : 0;
     if (_amount > _unpledged) revert LienAgent_ExceedsUnpledged(_pledgor, _amount, _unpledged);
     pledgedOf[_token][_pledgor] = _pledged + _amount;
   }

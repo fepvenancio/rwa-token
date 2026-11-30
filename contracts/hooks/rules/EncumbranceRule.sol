@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {Reasons} from 'interfaces/Errors.sol';
 
 import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
+import {IERC7943Fungible} from 'interfaces/IERC7943Fungible.sol';
 import {IERC8473Policy} from 'interfaces/IERC8473Policy.sol';
 import {IEncumbranceRule} from 'interfaces/IEncumbranceRule.sol';
 import {ILienAgent} from 'interfaces/ILienAgent.sol';
@@ -31,7 +32,9 @@ contract EncumbranceRule is BaseRule, IEncumbranceRule {
    * @inheritdoc IComplianceRule
    * @dev The balance before the move is read from `data`, and compared before anything is subtracted, so no amount
    *      makes this revert: an amount above the balance of a sender with a lien is refused, as an amount above the
-   *      unfrozen balance is while part of a balance is frozen. The operator and the kind are not read
+   *      unfrozen balance is while part of a balance is frozen. For every kind but FORCED the sender's frozen amount adds
+   *      to its pledged total, so a holder cannot leave its lien on tokens that are frozen; FORCED keeps the bound of the
+   *      pledged total alone, so the token's agent and burner act as before. The operator is not read
    */
   function check(
     IERC8473Policy.TransferContext calldata _ctx
@@ -45,6 +48,12 @@ contract EncumbranceRule is BaseRule, IEncumbranceRule {
     // The sender's pre-transfer balance is the first word of `data`.
     uint256 _fromBalance = abi.decode(_ctx.data, (uint256));
     if (_ctx.amount > _fromBalance) return Reasons.ENCUMBERED;
+    if (_ctx.kind != IERC8473Policy.TransferKind.FORCED) {
+      uint256 _frozen = IERC7943Fungible(_ctx.token).getFrozenTokens(_ctx.from);
+      // A frozen amount may be set above any balance: compared before it is added, so nothing overflows.
+      if (_frozen > type(uint256).max - _pledged) return Reasons.ENCUMBERED;
+      _pledged += _frozen;
+    }
     unchecked {
       if (_fromBalance - _ctx.amount < _pledged) return Reasons.ENCUMBERED;
     }

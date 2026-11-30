@@ -104,6 +104,12 @@ contract ReenteringLienToken {
     _allowed = true;
   }
 
+  function getFrozenTokens(
+    address
+  ) external pure returns (uint256 _frozen) {
+    _frozen = 0;
+  }
+
   function canTransferWithReason(
     address,
     address,
@@ -433,10 +439,19 @@ contract LienAgent_Pledge is LienAgentTest {
     _pledge(_lenderOne, 1);
   }
 
-  function test_AFrozenAmountAloneDoesNotStopAPledge() public {
+  /// @dev A frozen amount is not pledged: a holder whose balance is all frozen pledges nothing, so it cannot stand a
+  ///      lien in the burner's way
+  function test_AFrozenAmountCannotBePledged() public {
     vm.prank(_agent);
     _token.setFrozenTokens(_alice, _HELD);
     assertTrue(_token.canSend(_alice));
+    vm.expectRevert(abi.encodeWithSelector(ILienAgent.LienAgent_ExceedsUnpledged.selector, _alice, 1, 0));
+    _pledge(_alice, 1);
+
+    vm.prank(_agent);
+    _token.setFrozenTokens(_alice, 600e18);
+    vm.expectRevert(abi.encodeWithSelector(ILienAgent.LienAgent_ExceedsUnpledged.selector, _alice, 400e18 + 1, 400e18));
+    _pledge(_lenderOne, 400e18 + 1);
     uint256 _lienId = _pledge(_lenderOne, 400e18);
     _assertLien(_lienId, _lenderOne, 400e18);
   }
@@ -780,41 +795,43 @@ contract LienAgent_Beneficiary is LienAgentTest {
     assertEq(_token.balanceOf(_alice), _HELD);
   }
 
-  function test_ASeizureTakesNoFrozenTokensAndLeavesTheFrozenAmount() public {
+  /// @dev A freeze the agent sets over pledged tokens stops a seizure until it is lowered: the agent's decision
+  function test_AFreezeOverPledgedTokensStopsTheSeizureUntilLowered() public {
     vm.prank(_agent);
     _token.setFrozenTokens(_alice, 800e18);
     vm.startPrank(_lenderOne);
-    vm.expectRevert(_refused(Reasons.INSUFFICIENT_UNFROZEN));
-    _liens.seize(_one, 200e18 + 1);
-    _assertLien(_one, _lenderOne, 400e18);
+    vm.expectRevert(_refused(Reasons.ENCUMBERED));
     _liens.seize(_one, 200e18);
+    _assertLien(_one, _lenderOne, 400e18);
     vm.stopPrank();
-    assertEq(_token.getFrozenTokens(_alice), 800e18);
-    assertEq(_token.balanceOf(_alice), 800e18);
-    assertEq(_token.balanceOf(_lenderOne), 200e18);
-    _assertLien(_one, _lenderOne, 200e18);
+
+    vm.prank(_agent);
+    _token.setFrozenTokens(_alice, 300e18);
+    vm.prank(_lenderOne);
+    _liens.seize(_one, 400e18);
+    assertEq(_token.getFrozenTokens(_alice), 300e18);
+    assertEq(_token.balanceOf(_alice), 600e18);
+    assertEq(_token.balanceOf(_lenderOne), 400e18);
   }
 
-  function test_AFrozenAmountAndALienOverlapAndTheLargerBinds() public {
-    // 700 pledged and 800 frozen of 1000: the holder moves 200, not 300 and not nothing.
+  /// @dev A frozen amount and a lien add up: the holder cannot move what is pledged by moving what is free of the freeze
+  function test_AFrozenAmountAndALienAddUp() public {
+    // 700 pledged and 200 frozen of 1000: the holder moves 100, not 101.
     vm.prank(_agent);
-    _token.setFrozenTokens(_alice, 800e18);
-    vm.startPrank(_alice);
-    vm.expectRevert(
-      abi.encodeWithSelector(IERC7943Fungible.ERC7943InsufficientUnfrozenBalance.selector, _alice, 200e18 + 1, 200e18)
-    );
-    _token.transfer(_bob, 200e18 + 1);
-    _token.transfer(_bob, 200e18);
-    vm.stopPrank();
-
-    // 700 pledged and 100 frozen of the 800 left: the lien binds, at 100.
-    vm.prank(_agent);
-    _token.setFrozenTokens(_alice, 100e18);
+    _token.setFrozenTokens(_alice, 200e18);
     vm.startPrank(_alice);
     vm.expectRevert(_rejected(Reasons.ENCUMBERED));
     _token.transfer(_bob, 100e18 + 1);
     _token.transfer(_bob, 100e18);
     vm.stopPrank();
+    assertEq(_token.balanceOf(_alice), 900e18);
+
+    // The lender can still take the whole lien, from tokens that are not frozen.
+    vm.prank(_lenderOne);
+    _liens.seize(_one, 400e18);
+    vm.prank(_lenderTwo);
+    _liens.seize(_two, 300e18);
+    assertEq(_token.balanceOf(_alice), 200e18);
   }
 
   function test_ATokenWhoseForcedTransferAnswersFalseLeavesTheLienAsItWas() public {

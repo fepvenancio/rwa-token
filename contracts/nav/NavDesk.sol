@@ -313,6 +313,16 @@ contract NavDesk is INavDesk {
   }
 
   /// @inheritdoc INavDesk
+  function recoverDepositRequest(
+    address _controller,
+    address _to
+  ) external {
+    _onlyStuck();
+    emit RequestReleased(_controller, true, _to);
+    IGated7540Vault(VAULT).recoverDepositRequest(_controller, _to);
+  }
+
+  /// @inheritdoc INavDesk
   function adopt(
     address _oldDesk
   ) external {

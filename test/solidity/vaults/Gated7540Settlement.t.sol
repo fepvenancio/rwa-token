@@ -410,11 +410,13 @@ contract Gated7540SettlementUnit_CarriedPart is Gated7540GateTest {
     assertEq(_redemptionsPaid(4), 200 * _PAR);
   }
 
-  function test_ANewRequestWaitsWhileTheCarriedPartSitsInAClosedPeriod() external {
+  /// @dev A carried part in the closed period does not make a new request wait: it is the second, in the open period
+  function test_ANewRequestBesideACarriedPartInAClosedPeriodIsTheSecond() external {
     vm.prank(_settler);
     _vault.closePeriod();
-    vm.expectRevert(abi.encodeWithSelector(IGated7540Vault.Gated7540Vault_EarlierRequestUnsettled.selector, 4));
     _requestRedeem(_alice, 1);
+    assertEq(_vault.pendingRedeemRequest(0, _alice), 50 * _PAR + 1);
+    assertEq(_redemptionsPaid(5), 1);
   }
 
   function test_TheAgentCanHandBackACarriedPartWhileItsPeriodIsOpen() external {

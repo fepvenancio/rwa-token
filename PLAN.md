@@ -5720,6 +5720,24 @@ The owner answered four items and the build follows those answers; on `paris` fi
 
 **M-9, answered (2026-11-30): stated, no contract change.** No change on `paris`, whose network has no public mempool, and `SECURITY.md` states that on a public one a donation of one unit can delay `removeAdapter`, and with it `migrateTo`, inside a scheduled timelock call.
 
+### The review's batch 2, as built on `paris` (2026-11-30)
+
+**Tests, written first.** Against stubs and the old code: 2,536 passing and 26 failing (25 Solidity, 1 Node), every one of them new or turned over: the lien agent's three on frozen amounts and the rule's three, the check's pair refusal, the second request (nine), the deposit recovery (seven, one of them the desk's) and the interface pins.
+
+**What changed.**
+- `EncumbranceRule.check` adds the sender's frozen amount to its pledged total for every kind but FORCED; `LienAgent._book` pledges at most the balance less both. The fake token in `LienAgent.t.sol` gains `getFrozenTokens`, which the agent now asks.
+- `scripts/lib/check.ts` reads each product token's rule list from the hook and refuses `EncumbranceRule` beside `MinPositionRule` or `ExecutedOnlyRule`, before comparing the list with the profile's.
+- `Gated7540Common` has `next`, appended to its storage, and `_roll`, which folds it in at the top of each pass; `_store` clears it only when it was folded. `_join` files a second request while the main one sits in the closed period, so `Gated7540Vault_EarlierRequestUnsettled` is never thrown (it stays declared). `_takePending` gives the closed part to `SETTLER_ROLE`, first when the caller has both roles, and the open part to `AGENT_ROLE`. The pending views answer both parts together.
+- `recoverDepositRequest` on the vault (run in `Gated7540Settlement`) and on the desk. `IGated7540Vault` and `INavDesk` change ids (`0x2461851f`, `0x957a7d80`), re-pinned with the new event's topic in `InterfaceFreeze.t.sol`.
+- The 7540's invariant handler now files a request whatever period an earlier one is in, takes back either part with either role, and recovers deposits; a new invariant holds the pending requests to the open and closed periods' books.
+- `SECURITY.md`: the lien agent's two rule pairs, frozen and pledged never overlapping, and the mempool caveat for `removeAdapter` (M-9). The pages and `docs/md`: the second request, the deposit recovery, the roles of each part. The NatSpec of `IGated7540Vault`, `ILienAgent` and `IEncumbranceRule`.
+
+**Gates.** `npx hardhat test`: 2563 passing (2325 solidity, 238 nodejs). The isolated profile: 2325 passing. `forge fmt`, solhint, `forge lint` and `tsc` clean. Slither: 0 results. Halmos: 26 properties pass. Upgrade validation: 8 of 8. The reproducible build agrees (39 contracts).
+
+**Sizes.** `Gated7540Vault` 23,936 to 24,308 bytes, 268 under the limit, creation code 45,219. `Gated7540Settlement` 19,549 to 20,514. `NavDesk` 12,757 to 12,951. `LienAgent` 4,753 to 4,908.
+
+**Not done.** The benchmark and the planted-bug list were not run on this step. The port of batch 1 and batch 2 to `main`.
+
 ## Open questions for the owner
 1. One stack per issuer, legos, and vaults that invest: no code waits on an answer. Counsel's view on P27 and the issuer's country belong to the legal work in step 5, and only a different view on P27 would reopen a contract.
 2. Credential layer: none left. On 2026-10-30 the owner confirmed decisions 11, 12, 13, 15, 16 and 17 as built (17 at the measured +8,179 gas on a transfer). Decision 14 is moot, since `IdentityRule` was removed in the cleanup. Decisions 8 and 9 are recorded in the credential section's table.
@@ -5744,4 +5762,4 @@ The owner answered four items and the build follows those answers; on `paris` fi
 21. A lien on tokens that stay with the holder (2026-11-29): `LienAgent` and `EncumbranceRule`, the row's design (a) beside the escrow. Open: whether the vaults' `maxRedeem` should know a lien (cost 3), and the steps listed as not in this one. The profile check must refuse `ExecutedOnlyRule` beside `EncumbranceRule`.
 22. A fund's count after a class dropped its rule (2026-11-29): settled, a dropped rule is final for a registered class. Open only if a recount is ever wanted: `Fund.prune`, which needs `IFund`.
 23. Porting the lien agent and the review and gas pass (2026-11-29): both ported, each its own pull request. P1 and P2 answered as proposed. Open: when to tag.
-24. A review of the 4626, the desk, the distributor and the lien agent (2026-11-30): batch 1 built on `paris` first, by the owner's word, with M-4 and M-6 changed and M-10 stated. Batch 2 answered: H-5 and L-3 refused in the check, M-1 disjoint, M-3 option A, M-5 with both interfaces reopened. M-9 stated in `SECURITY.md`. The M-3 plan corrected after review (folding `next` inside the loop, clearing it only when folded, the order of the roles).
+24. A review of the 4626, the desk, the distributor and the lien agent (2026-11-30): batch 1 built on `paris` first, by the owner's word, with M-4 and M-6 changed and M-10 stated. Batch 2 answered: H-5 and L-3 refused in the check, M-1 disjoint, M-3 option A, M-5 with both interfaces reopened. M-9 stated in `SECURITY.md`. Batch 2 built on `paris` as planned, with the M-3 corrections. Open: the port of both batches to `main`.
