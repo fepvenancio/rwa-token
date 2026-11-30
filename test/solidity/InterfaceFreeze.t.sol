@@ -25,6 +25,7 @@ import {IERC7943MultiToken} from 'interfaces/IERC7943MultiToken.sol';
 import {IERC7943NonFungible} from 'interfaces/IERC7943NonFungible.sol';
 import {IERC8473} from 'interfaces/IERC8473.sol';
 import {IERC8473Policy} from 'interfaces/IERC8473Policy.sol';
+import {IEncumbranceRule} from 'interfaces/IEncumbranceRule.sol';
 import {IFeeModel} from 'interfaces/IFeeModel.sol';
 import {IFund} from 'interfaces/IFund.sol';
 import {IFundHoldersRule} from 'interfaces/IFundHoldersRule.sol';
@@ -38,6 +39,7 @@ import {IHolderRestrictionRule} from 'interfaces/IHolderRestrictionRule.sol';
 import {IIdentityRegistry} from 'interfaces/IIdentityRegistry.sol';
 import {IIntentExecutor} from 'interfaces/IIntentExecutor.sol';
 import {IIntentExecutorBatch} from 'interfaces/IIntentExecutorBatch.sol';
+import {ILienAgent} from 'interfaces/ILienAgent.sol';
 import {ILienVault} from 'interfaces/ILienVault.sol';
 import {IMinPositionRule} from 'interfaces/IMinPositionRule.sol';
 import {INavDesk} from 'interfaces/INavDesk.sol';
@@ -163,6 +165,9 @@ contract InterfaceFreezeTest is Test {
     // Re-pinned 2026-11-02 on owner instruction: the redemption gate, which adds a field to the struct `hashOf` takes
     // (was 0x6d2f4b62)
     assertEq(type(ILienVault).interfaceId, bytes4(0xc6d42512), 'ILienVault');
+    // Added 2026-11-29 on owner instruction: liens on tokens that stay with their holder
+    assertEq(type(ILienAgent).interfaceId, bytes4(0xcfc36324), 'ILienAgent');
+    assertEq(type(IEncumbranceRule).interfaceId, bytes4(0x4f86473d), 'IEncumbranceRule');
     assertEq(type(INavDesk).interfaceId, bytes4(0x17066f0f), 'INavDesk');
     assertEq(type(IOrderSettlement).interfaceId, bytes4(0xb48f6d63), 'IOrderSettlement');
     assertEq(type(ISignedEntry).interfaceId, bytes4(0x05cc4f78), 'ISignedEntry');
@@ -287,6 +292,13 @@ contract InterfaceFreezeTest is Test {
     assertEq(ILienVault.LienSeized.selector, 0x48992bf54bcdfb138089a2bf7dbed7c4a934240b164e551f7bb02b83b26a8a47);
     assertEq(ILienVault.LienAssigned.selector, 0xe1ecb6bc3229bb6a037bcfa3154db985f11edff686485972fb36cea2c2b8dc68);
     assertEq(ILienVault.LienRecovered.selector, 0x4d2445d0791d2fc9e9d78de8ffc0ee9772a2f06753faa111c3874b839b89e648);
+    // The first five have the escrow's signatures, so its topics.
+    assertEq(ILienAgent.LienOpened.selector, 0xb3de9ba3d098527c34c717a35ce4acecb8d20a0a9450ffc547bf7db61409baeb);
+    assertEq(ILienAgent.LienIncreased.selector, 0x3a113a62d8b2b483e3d8cef6129d042704ece8427c729a8654634b37291cde2e);
+    assertEq(ILienAgent.LienReleased.selector, 0x826cf37d548a015e11e3e939759a7fa469e7e76c05ba4bffe6beb1747e79b85b);
+    assertEq(ILienAgent.LienSeized.selector, 0x48992bf54bcdfb138089a2bf7dbed7c4a934240b164e551f7bb02b83b26a8a47);
+    assertEq(ILienAgent.LienAssigned.selector, 0xe1ecb6bc3229bb6a037bcfa3154db985f11edff686485972fb36cea2c2b8dc68);
+    assertEq(ILienAgent.LienCancelled.selector, 0x81ba66d61e4a0381975a499387ef94ac31e59d7d21bbefc24e897fc83928e23b);
     assertEq(IGuardedAccount.CallMade.selector, 0xf7069cb373783a30940dc185ef11ac49cdc063baa4035fbd6c914a9ab6975350);
     assertEq(
       IGuardedAccount.PermissionRevoked.selector, 0x9490008f9cc8bcb46b963024434fb1ff254b868936cc6c7614597b1b1a37c6a7
@@ -420,6 +432,8 @@ contract InterfaceFreezeTest is Test {
     // Appended 2026-11-13 on owner instruction (ERC-8473 conformance). The same instruction renamed four codes to the
     // names the draft recommends: SENDER_NOT_ELIGIBLE, LOCKED_UP, WINDOW_CLOSED and KIND_NOT_ALLOWED.
     assertEq(Reasons.CHECK_UNAVAILABLE, keccak256('CHECK_UNAVAILABLE'));
+    // Appended 2026-11-29 on owner instruction, for the lien agent's rule.
+    assertEq(Reasons.ENCUMBERED, keccak256('ENCUMBERED'));
     assertEq(Reasons.TRANSFER_OK, 0xf059ed422c5a003e2d831cdef17f0af416cf22aae18c781d82aaacaa5c77fd3f);
   }
 

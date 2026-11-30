@@ -28,6 +28,7 @@ import {IntentExecutor} from 'contracts/intents/IntentExecutor.sol';
 import {OrderSettlement} from 'contracts/intents/OrderSettlement.sol';
 import {SignedEntry} from 'contracts/intents/SignedEntry.sol';
 import {SignedExit} from 'contracts/intents/SignedExit.sol';
+import {LienAgent} from 'contracts/liens/LienAgent.sol';
 import {FeeModel} from 'contracts/nav/FeeModel.sol';
 import {NavDesk} from 'contracts/nav/NavDesk.sol';
 import {ERC20CallValidator} from 'contracts/portfolio/ERC20CallValidator.sol';
@@ -89,6 +90,9 @@ contract ContractSizesTest is Test {
     MockAsset _asset = new MockAsset(6);
     _assertFits('Portfolio', address(new Portfolio(address(this), IERC20(address(_asset)), true)));
     _assertFits('LienVault', address(new LienVault()));
+    LienAgent _liens = new LienAgent();
+    _assertFits('LienAgent', address(_liens));
+    _assertFits('EncumbranceRule', address(_liens.RULE()));
     _assertFits('NavDesk', address(new NavDesk(address(this), address(this), 1 days, 1 hours, 1 days)));
     _assertFits('OrderSettlement', address(new OrderSettlement(address(this), address(this))));
     _assertFits('SignedEntry', address(new SignedEntry()));

@@ -542,6 +542,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `CredentialRule` `_sendReason` | `unused-return` | Only the standing decides for a sender |
 | `Fund` `positionsOf` | `uninitialized-local` | The class count and the entries written start at zero by design |
 | `Fund` `_joinKey`, `_leaveKey` | `incorrect-equality` | Compares a count of accounts with zero, not a balance |
+| `EncumbranceRule` `check` | `incorrect-equality` | Compares a holder's pledged total with zero, to skip a sender with no lien. The total is the lien agent's own books, which no transfer changes |
 | `HolderRestrictionRule` `setLockup` | `uninitialized-local` | The stored unlock time starts at zero, the value of a cleared lockup |
 | `Gated7540Settlement` `settlePeriod`, `_strike`, `_net` | `reentrancy-no-eth`, `boolean-cst`, `arbitrary-send-erc20` | The book is written before the burn and `_net` writes no state: what Slither reads as a write is the storage pointer. A boolean mapping key is not a misused constant. The settler names the cash account, and only one that approved the vault can be pulled from; the role belongs to a `NavDesk`, and `SETTLER_ROLE` is timelock-granted |
 | `Distributor.approve` | `arbitrary-send-erc20` | It pulls from the funder a maker named and a different checker approved, and only an account that approved this contract can be pulled from |

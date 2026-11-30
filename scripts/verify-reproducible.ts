@@ -56,6 +56,8 @@ const DEPLOYED = {
   NavDesk: "nav",
   Distributor: "distribution",
   LienVault: "escrow",
+  LienAgent: "liens",
+  EncumbranceRule: "hooks/rules",
   ProxyDeployer: "deploy",
   Fund: "fund",
   TokenProxy: "deploy",
