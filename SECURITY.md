@@ -341,6 +341,12 @@ Further limits recorded during review:
   units count as none, so an entry into such a vault prices at par. Pinned by
   `Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_CountedToNothing`, `Gated4626VaultPortfolio_FeeLeavesAUnit`
   and `Gated4626VaultPortfolio_DustSupply`.
+- **The rate limit carries what each step leaves over.** Every count restarts the limit's clock; while the limit holds the
+  value below a higher reading, what its step rounds off is kept and added to the next, so counts every block, and a
+  deposit and a redemption in one transaction, lose nothing to rounding and store up nothing. A value that reads flat, a
+  rate of zero, or a count that reaches the reading clears it. A deposit does not move the clock: the count it makes
+  first has just restarted it, so its money earns nothing for time before it arrived
+  (`Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_SmallVault`).
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
   complete, the mark moves to the price after what a count actually charges, so a charge that rounds down moves it to the
@@ -540,6 +546,13 @@ Further limits recorded during review:
   the agent lowers the freeze first, or cancels the lien (`test_AnEnforcementMoveCannotSlideAFreezeOntoPledgedTokens`). A
   freeze the agent sets later over pledged tokens stops a seizure of that lien until it is lowered: the agent's decision
   (`LienAgent.t.sol::test_AFreezeOverPledgedTokensStopsTheSeizureUntilLowered`). A move of nothing is not judged.
+- **A burner cannot burn frozen tokens from a pledgor until the agent acts.** `burn` takes free tokens before frozen
+  ones, as the base specifies, and `EncumbranceRule` keeps a balance above the pledged and frozen amounts together, so a
+  holder with a freeze that pledges its free tokens stops the burner. The agent first stops the holder sending, with an
+  address freeze, a credential block or the pause, since a frozen amount alone does not stop a new pledge (`pledge` asks
+  `canSend`), then cancels the lien, as it already must before any enforcement takes pledged tokens
+  (`test_AnEnforcementMoveCannotSlideAFreezeOntoPledgedTokens`,
+  `test_AHolderTheAgentFrozeCannotPledgeAgainBetweenTheCancelAndTheForcedTransfer`).
 - **The lien vault has no sweep.** Tokens that reach it outside a pledge, a transfer by mistake or a distribution credited
   to the vault as the holder of record, stay there: no function pays out the balance above the liens. A distribution's
   list must credit pledgors from the liens. A sweep would add a function to `ILienVault`, which stays frozen.

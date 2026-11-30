@@ -155,6 +155,23 @@ contract Gated4626Management is Gated4626Common {
     }
   }
 
+  /**
+   * @notice Counts the value for a deposit or a withdrawal on the vault, and answers whether dealing is stopped and the
+   *         supply the count used
+   * @dev Reached only through the vault's own deposits and withdrawals, which have checked that a portfolio is plugged;
+   *      on this contract directly it has no portfolio to read
+   * @return _stopped True when no price can be dealt at
+   * @return _supply The share supply the count used: zero below `_VIRTUAL_SHARES`
+   */
+  function countForDealing() external returns (bool _stopped, uint256 _supply) {
+    Gated4626Storage storage $ = _getGated4626Storage();
+    uint256 _counted;
+    uint256 _carry;
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    (_stopped, _counted, _supply, _carry) = _countAndCheck($, IPortfolio($.portfolio));
+    if (!_stopped) _recordAccrual($, _counted, _supply, _carry);
+  }
+
   /// @notice Brings the counted value up to date and charges any fee due, as `IGated4626Vault.accrue` specifies
   function accrue() external {
     if (_getGated4626Storage().portfolio == address(0)) revert IGated4626Vault.Gated4626Vault_NoPortfolio();

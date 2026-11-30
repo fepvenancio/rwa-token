@@ -280,6 +280,18 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     _maxAssets = _withdrawable(_maxShares, _total, _supply);
   }
 
+  /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev What `redeem` pays: one unit less than all of the value counted when that would leave `1e6` share units or more
+   */
+  function previewRedeem(
+    uint256 _shares
+  ) public view override returns (uint256 _assets) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Floor);
+    if (_takesAll(_assets, _shares, _total, _supply)) _assets = _total - 1;
+  }
+
   /// @inheritdoc PolicyGatedERC20Upgradeable
   function supportsInterface(
     bytes4 _interfaceId
@@ -312,12 +324,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     IERC20(asset()).safeTransfer(_portfolio, _assets);
     // Counted last, once the money is where the count looks for it. Credited before the pull, an asset that calls its
     // sender back would let a count run in between and write the deposit off again.
-    uint256 _old = $.last;
-    uint256 _new = _old + _assets;
-    $.last = _new;
-    // The clock moves by the weight of what arrives: the money it adds earns nothing for time before it arrived, and
-    // the money there keeps the time it had. A deposit of nothing returned above, moving nothing.
-    $.lastAt = uint64(block.timestamp - Math.mulDiv(block.timestamp - $.lastAt, _old, _new, Math.Rounding.Ceil));
+    $.last += _assets;
   }
 
   /**
@@ -346,6 +353,43 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   }
 
   /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev On the total and the supply the entries and exits price at, so the previews and conversions agree with them
+   */
+  function _convertToShares(
+    uint256 _assets,
+    Math.Rounding _rounding
+  ) internal view override returns (uint256 _shares) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _shares = _toShares(_assets, _total, _supply, _rounding);
+  }
+
+  /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev On the total and the supply the entries and exits price at
+   */
+  function _convertToAssets(
+    uint256 _shares,
+    Math.Rounding _rounding
+  ) internal view override returns (uint256 _assets) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _assets = _toAssets(_shares, _total, _supply, _rounding);
+  }
+
+  /**
+   * @notice Counts the value for a deposit or a withdrawal, in the second contract
+   * @return _stopped True when no price can be dealt at
+   * @return _supply The share supply the count used
+   * @custom:oz-upgrades-unsafe-allow-reachable delegatecall
+   */
+  function _countForDealing() private returns (bool _stopped, uint256 _supply) {
+    (_stopped, _supply) = abi.decode(
+      Address.functionDelegateCall(MANAGEMENT_LOGIC, abi.encodeCall(Gated4626Management.countForDealing, ())),
+      (bool, uint256)
+    );
+  }
+
+  /**
    * @notice Hands this call to the second contract, unchanged, and passes back a revert as it came
    * @custom:oz-upgrades-unsafe-allow-reachable delegatecall
    */
@@ -371,9 +415,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_mintProbe(_receiver) != Reasons.TRANSFER_OK) return (true, 0, 0);
       return (false, super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _shareSupply) = _countForDealing();
     if (_stopped) return (true, 0, 0);
-    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_mintProbe(_receiver) != Reasons.TRANSFER_OK || $.exitOnly || _writtenOff(IPortfolio(_portfolio))) {
       return (true, 0, 0);
     }
@@ -417,13 +460,24 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
       return (_unfrozenBalance(_owner), super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _shareSupply) = _countForDealing();
     if (_stopped) return (0, 0, 0);
-    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
     _total = $.last;
     _supply = _shareSupply;
     _maxShares = _capToLiquid(_portfolio, _unfrozenBalance(_owner), _total, _supply);
+  }
+
+  /**
+   * @notice The total and the supply the vault prices at, as its entries and exits do: fewer share units than
+   *         `_VIRTUAL_SHARES` count as none while a portfolio is plugged
+   * @return _total The total assets
+   * @return _supply The share supply
+   */
+  function _pricing() private view returns (uint256 _total, uint256 _supply) {
+    _total = totalAssets();
+    _supply = totalSupply();
+    if (_supply < _VIRTUAL_SHARES && _getGated4626Storage().portfolio != address(0)) _supply = 0;
   }
 
   /**

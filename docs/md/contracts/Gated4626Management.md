@@ -31,7 +31,7 @@ A vault is a proxy: a small contract that keeps the address, the balances and th
 
 1. **The vault names the function.** Each of the five is one line on `Gated4626Vault`. It passes the call data, unchanged, to `MANAGEMENT_LOGIC` with OpenZeppelin's `Address.functionDelegateCall`, and a typed error comes back as it came (`test_WhenAMovedFunctionReverts_TheTypedErrorComesBack`). The vault states the whole of `IGated4626Vault`, so the compiler checks that nothing is missing.
 2. **It acts on the vault.** It writes the vault's storage (`test_WhenAMovedFunctionRuns_ItWritesTheVaultsStorage`) and its events come from the vault's address (`test_WhenAMovedFunctionRuns_TheEventsComeFromTheVault`). The money a first plug forwards leaves the vault, not this contract (`test_WhenAPlugForwardsTheVaultsBalance_ItLeavesTheVault`). A caller without the role gets the usual error naming that caller (`test_WhenCalledWithoutTheRole_TheErrorNamesTheCaller`), the guardian asked about the rate is the vault's (`test_WhenTheGuardianLowersTheRate_ItIsTheVaultsGuardianThatIsAsked`), and a batch through the vault's `multicall` keeps the caller too (`test_WhenBatched_MovedFunctionsKeepTheCaller`).
-3. **Only these five, and the write-off.** The vault has no fallback, so a function it does not name reverts. A deposit into a vault with no shares and fees owed hands `writeOffLostFees` here from inside, and nobody can call it through the vault (`test_TheWriteOffDoesNothingOnItAndCannotBeCalledThroughTheVault`). What an investor calls runs on the vault itself: `deposit`, `mint`, `withdraw`, `redeem`, share transfers and the views.
+3. **Only these five, and two from inside.** The vault has no fallback, so a function it does not name reverts. A deposit or a withdrawal with a portfolio hands the count it makes first here (`countForDealing`), and a deposit into a vault with no shares and fees owed hands `writeOffLostFees` here; nobody can call either through the vault (`test_TheCountForDealingDoesNothingOnItAndCannotBeCalledThroughTheVault`, `test_TheWriteOffDoesNothingOnItAndCannotBeCalledThroughTheVault`). What an investor calls runs on the vault itself: `deposit`, `mint`, `withdraw`, `redeem`, share transfers and the views.
 
 <a id="fixed"></a>
 ## What is fixed, and what checks it
@@ -88,7 +88,7 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 
 - **Fixed in the constructor, not looked up in a table.** A table of selectors an admin can edit would make adding a function an upgrade by another name, and the attested codehash would stop saying what a proxy runs. Here it does, down to the address.
 - **One deployment and one attestation.** Deploying the implementation creates the second contract, so the modules have no extra step and the council no extra kind of code to attest.
-- **Investor paths stay on the vault.** Deposits, redemptions and the views run there with no hand-off, apart from a deposit's write-off of lost fees.
+- **Investor paths stay on the vault, apart from the count.** Deposits, redemptions and the views run there; with a portfolio, the count a deposit or a withdrawal makes first, and a deposit's write-off of lost fees, run here.
 - **Management, as a group.** Their callers are the timelock, the guardian or an occasional caller paying out fees, so the extra gas of a hand-off falls on few calls.
 - **A shared parent for the layout and the counting.** Two copies of a storage struct, or of the count, could drift apart. One parent cannot.
 
@@ -99,7 +99,7 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 - **An unreachable copy of the base.** Most of its code is the base token and the vault logic it inherits, and no vault can call that code's external functions.
 - **The counting is in both.** Deposits and withdrawals count the value on the vault, and four of the five functions count it here, so both contracts carry that code.
 - **A larger deployment.** The vault's creation code carries this contract's. A test holds it under the 49,152 bytes that EIP-3860 allows (`test_WhenDeployed_TheVaultsWithASecondContractFitTheEip3860Limit`).
-- **Some gas on each hand-off.** Each of the five calls takes one more `delegatecall`, and so does a deposit that writes lost fees off. Any other investor's call takes none.
+- **Some gas on each hand-off.** Each of the five calls takes one more `delegatecall`, and so does a deposit or a withdrawal with a portfolio, for its count, and a deposit that writes lost fees off. A vault with no portfolio hands nothing off.
 - **No fix without an upgrade.** A bug here is fixed the way a bug in the vault is: through the timelock, to a newly attested implementation.
 - **Not reviewed.** No review has covered this contract, and nothing here has had an external audit.
 

@@ -83,6 +83,14 @@ contract Gated4626ManagementUnit_DirectCalls is Gated4626ManagementTest {
     Gated4626Management(address(_logic)).accrue();
   }
 
+  /// @dev With no portfolio of its own the count for dealing has nothing to read, and the vault offers no way to call it
+  function test_TheCountForDealingDoesNothingOnItAndCannotBeCalledThroughTheVault() external {
+    vm.expectRevert();
+    Gated4626Management(address(_logic)).countForDealing();
+    (bool _ok,) = address(_vault).call(abi.encodeCall(Gated4626Management.countForDealing, ()));
+    assertFalse(_ok);
+  }
+
   /// @dev With no portfolio of its own the write-off has nothing to read, and the vault offers no way to call it
   function test_TheWriteOffDoesNothingOnItAndCannotBeCalledThroughTheVault() external {
     vm.expectRevert();

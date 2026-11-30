@@ -104,9 +104,10 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     if (_plug.riskIds().length == 0) revert Portfolio_NoRiskIds(_adapter);
     if (_adapters.length() >= MAX_ADAPTERS) revert Portfolio_TooManyAdapters(MAX_ADAPTERS);
     if (!_adapters.add(_adapter)) revert Portfolio_AdapterExists(_adapter);
-    if (_priced && !_plug.fresh()) revert Portfolio_StalePrice(_adapter);
-    // A position already there counts at once, so it cannot come back from a write-off outside the caps.
+    // A position already there counts at once, so it cannot come back from a write-off outside the caps. The value is
+    // read before the freshness, as everywhere: a read that ran out of gas inside leaves too little for a fresh answer.
     uint256 _allocation = _priced ? _plug.value() : 0;
+    if (_priced && !_plug.fresh()) revert Portfolio_StalePrice(_adapter);
     _addAllocation(_adapter, _allocation, IERC4626(VAULT).totalAssets());
     // A position it brings changes the priced value, so a report struck before it does not count it twice.
     if (_allocation != 0) ++moves;

@@ -31,6 +31,8 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
    * @param maxRateBps The most the counted value may rise in a year
    * @param feesOwed Fees charged and not yet paid
    * @param mark The high-water mark
+   * @param rateCarry What the limit's last step left over, in its own units, while the limit held the value below a
+   *        higher reading. Appended, so the layout before it is unchanged
    * @custom:storage-location erc7201:gated.storage.Gated4626Vault
    */
   struct Gated4626Storage {
@@ -45,6 +47,7 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     uint256 feesOwed;
     uint256 mark;
     uint256 paidSinceMark;
+    uint256 rateCarry;
   }
 
   /// @notice A year's worth of the rate's denominator: basis points per year, in seconds
@@ -90,8 +93,8 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     Gated4626Storage storage $ = _getGated4626Storage();
     address _portfolio = $.portfolio;
     if (_portfolio == address(0)) return;
-    (bool _stopped, uint256 _counted, uint256 _supply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
-    if (!_stopped) _recordAccrual($, _counted, _supply, _stalled);
+    (bool _stopped, uint256 _counted, uint256 _supply, uint256 _carry) = _countAndCheck($, IPortfolio(_portfolio));
+    if (!_stopped) _recordAccrual($, _counted, _supply, _carry);
   }
 
   /**
@@ -99,22 +102,22 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
    * @param $ The vault's storage
    * @param _counted The value counted before the fee
    * @param _supply The current share supply
-   * @param _stalled Whether the limit held the value where it was although the reading is above it
+   * @param _carry What the limit's step leaves over, kept for the next count
    */
   function _recordAccrual(
     Gated4626Storage storage $,
     uint256 _counted,
     uint256 _supply,
-    bool _stalled
+    uint256 _carry
   ) internal {
     uint256 _last = $.last;
     if (!$.exitOnly && _fellTooFar(_counted, _last)) {
       $.exitOnly = true;
       emit IGated4626Vault.DepositsClosed(_counted, _last);
     }
-    // A count the limit held where it was, its step over the time since rounding to nothing, keeps the limit's clock: on
-    // a small value a count every block would otherwise hold the value down for good. Any other count restarts it.
-    if (!_stalled) $.lastAt = uint64(block.timestamp);
+    // Every count restarts the clock; what its step left over is carried, so a count every block loses nothing.
+    $.lastAt = uint64(block.timestamp);
+    if ($.rateCarry != _carry) $.rateCarry = _carry;
     address _feeModel = $.feeModel;
     if (_feeModel == address(0)) {
       $.last = _counted;
@@ -144,33 +147,40 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
    * @return _stopped True when no usable price can be dealt at
    * @return _counted The value counted before any fee due now
    * @return _supply The current share supply (0 when no price is fresh, or below `_VIRTUAL_SHARES`)
-   * @return _stalled True when the reading is above the last count and the limit, with a rate above zero, held the value
-   *         there: its step over the time since rounds to nothing
+   * @return _carry What the limit's step leaves over, in its own units: kept only while the limit holds the value below
+   *         a higher reading with a rate above zero, so a flat value stores up nothing
    */
   function _countAndCheck(
     Gated4626Storage storage $,
     IPortfolio _portfolio
-  ) internal view returns (bool _stopped, uint256 _counted, uint256 _supply, bool _stalled) {
+  ) internal view returns (bool _stopped, uint256 _counted, uint256 _supply, uint256 _carry) {
     uint256 _last = $.last;
     _supply = totalSupply();
     uint256 _priced = _supply < _VIRTUAL_SHARES ? 0 : _pricedValue(_portfolio);
-    if (!_priceFresh(_portfolio)) return (true, _last, 0, false);
-    if (_supply < _VIRTUAL_SHARES) return (false, 0, 0, false);
+    if (!_priceFresh(_portfolio)) return (true, _last, 0, 0);
+    if (_supply < _VIRTUAL_SHARES) return (false, 0, 0, 0);
     uint256 _owed = $.feesOwed;
     // With shares left nothing is dealt at a value of nothing: a holder would burn its shares for nothing.
-    if (_priced <= _owed) return (true, 0, _supply, false);
+    if (_priced <= _owed) return (true, 0, _supply, 0);
     uint256 _net;
     unchecked {
       _net = _priced - _owed;
     }
-    uint256 _lastAt = $.lastAt;
-    uint256 _rate = $.maxRateBps;
-    uint256 _limit = block.timestamp > _lastAt && _last != 0
-      ? _last + Math.mulDiv(_last, _rate * (block.timestamp - _lastAt), _RATE_DENOMINATOR)
-      : _last;
+    uint256 _limit = _last;
+    if (_last != 0) {
+      uint256 _rate = $.maxRateBps;
+      uint256 _time = _rate * (block.timestamp - $.lastAt);
+      uint256 _step = Math.mulDiv(_last, _time, _RATE_DENOMINATOR);
+      // What earlier steps left over is added back, so a count every block loses nothing to rounding.
+      uint256 _rest = mulmod(_last, _time, _RATE_DENOMINATOR) + $.rateCarry;
+      if (_rest >= _RATE_DENOMINATOR) {
+        ++_step;
+        _rest -= _RATE_DENOMINATOR;
+      }
+      _limit = _last + _step;
+      if (_net > _limit && _rate != 0) _carry = _rest;
+    }
     _counted = Math.min(_net, _limit);
-    // The limit is never below the last count, so with a reading above it this is the count staying where it was.
-    _stalled = _net > _last && _counted <= _last && _rate != 0;
   }
 
   /**

@@ -1902,6 +1902,14 @@ contract Gated4626VaultPortfolio_CountedToNothing is Gated4626VaultPortfolioTest
     assertFalse(_vault.exitOnly());
   }
 
+  function test_PreviewRedeemGivesWhatRedeemPays() external {
+    uint256 _all = _vault.balanceOf(_alice);
+    uint256 _preview = _vault.previewRedeem(_all);
+    assertEq(_preview, _counted - 1);
+    vm.prank(_alice);
+    assertEq(_vault.redeem(_all, _alice, _alice), _preview);
+  }
+
   function test_MaxWithdrawSaysSoAndWithdrawingItSucceeds() external {
     uint256 _max = _vault.maxWithdraw(_alice);
     assertEq(_max, _counted - 1);
@@ -1941,6 +1949,17 @@ contract Gated4626VaultPortfolio_FeeLeavesAUnit is Gated4626VaultPortfolioTest {
 
 /// @notice Fewer share units than `1e6` count as no shares, so an entry prices at par, not against the dust
 contract Gated4626VaultPortfolio_DustSupply is Gated4626VaultPortfolioTest {
+  function test_ThePreviewsPriceADustSupplyAsTheEntriesDo() external {
+    _plug();
+    vm.prank(_alice);
+    _vault.mint(999_999, _alice);
+    assertEq(_vault.previewDeposit(1e6), 1e12);
+    assertEq(_vault.previewMint(1e12), 1e6);
+    assertEq(_vault.convertToShares(1e6), 1e12);
+    vm.prank(_bob);
+    assertEq(_vault.mint(1e12, _bob), 1e6);
+  }
+
   function test_ADepositIntoADustSupplyPricesAtPar() external {
     _plug();
     vm.prank(_alice);
@@ -1981,6 +2000,35 @@ contract Gated4626VaultPortfolio_SmallVault is Gated4626VaultPortfolioTest {
     vm.warp(block.timestamp + 2);
     _vault.accrue();
     assertEq(_vault.lastCounted(), _SMALL + 1 + Math.mulDiv(_SMALL + 1, _RATE * 32, 1e4 * _YEAR));
+  }
+
+  /// @dev A large deposit and its redemption in one block take nothing of a gain the limit has not counted yet
+  function test_ADepositAndRedemptionInOneBlockTakeNothingUncounted() external {
+    _asset.mint(address(_portfolio), _SMALL);
+    vm.warp(block.timestamp + 30);
+    _vault.accrue();
+    uint256 _before = _asset.balanceOf(_bob);
+    uint256 _shares = _deposit(_bob, 1e15);
+    vm.prank(_bob);
+    _vault.redeem(_shares, _bob, _bob);
+    assertLe(_asset.balanceOf(_bob), _before);
+    // What the redemption rounds down stays, and no more.
+    assertLe(_vault.lastCounted(), _SMALL + 1);
+  }
+
+  /// @dev A deposit and its redemption leave the time a stalled count kept: the remainder survives both
+  function test_ADepositAndRedemptionKeepTheStalledTime() external {
+    _asset.mint(address(_portfolio), _SMALL);
+    vm.warp(block.timestamp + 30);
+    _vault.accrue();
+    uint256 _shares = _deposit(_bob, 1e15);
+    vm.prank(_bob);
+    _vault.redeem(_shares, _bob, _bob);
+    uint256 _last = _vault.lastCounted();
+    vm.warp(block.timestamp + 2);
+    _vault.accrue();
+    // 30 seconds kept and 2 more: the step reaches one unit.
+    assertEq(_vault.lastCounted(), _last + 1);
   }
 
   /// @dev A count that finds no change keeps the clock; the money a deposit adds must not earn for time before it
@@ -2055,6 +2103,17 @@ contract Gated4626VaultPortfolio_ReadOrder is Gated4626VaultPortfolioTest {
     _portfolio.deallocate(address(_adapter), 100e6);
     (uint256 _valueAt, uint256 _freshAt) =
       _order(address(_adapter), ERC4626Adapter.value.selector, ERC4626Adapter.fresh.selector);
+    assertLt(_valueAt, _freshAt);
+  }
+
+  function test_AnAdditionReadsTheValueFirst() external {
+    MockERC4626Target _other = new MockERC4626Target(IERC20(address(_asset)));
+    ERC4626Adapter _second = new ERC4626Adapter(address(_portfolio), _other, bytes32(0));
+    _registry.attest(address(_second).codehash, IPolicyRegistry.AttestKind.ADAPTER, '');
+    vm.startStateDiffRecording();
+    _portfolio.addAdapter(address(_second));
+    (uint256 _valueAt, uint256 _freshAt) =
+      _order(address(_second), ERC4626Adapter.value.selector, ERC4626Adapter.fresh.selector);
     assertLt(_valueAt, _freshAt);
   }
 
