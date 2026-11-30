@@ -521,8 +521,9 @@ contract NavDesk is INavDesk {
     uint256 _currentMoves = _portfolio == address(0) ? 0 : IPortfolio(_portfolio).moves();
     if (_moves != _currentMoves) revert NavDesk_MovesChanged(_moves, _currentMoves);
     if (_portfolio != address(0)) {
-      if (!IPortfolio(_portfolio).priceFresh()) revert NavDesk_PriceNotFresh();
+      // The value first, as the 4626 reads it: a read that ran out of gas inside leaves too little for a fresh answer.
       _priced = IPortfolio(_portfolio).pricedValue();
+      if (!IPortfolio(_portfolio).priceFresh()) revert NavDesk_PriceNotFresh();
     }
   }
 

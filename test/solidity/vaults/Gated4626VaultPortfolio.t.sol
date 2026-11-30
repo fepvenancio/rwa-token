@@ -577,6 +577,26 @@ contract Gated4626VaultPortfolio_Counting is Gated4626VaultPortfolioTest {
     assertEq(_vault.lastCounted(), _counted);
   }
 
+  /// @dev A count that finds the value flat restarts the limit's clock, so a year of counts stores up no allowance
+  function test_AFlatYearStoresUpNoAllowance() external {
+    vm.warp(block.timestamp + _YEAR);
+    _vault.accrue();
+    _asset.mint(address(_portfolio), _IN);
+    vm.warp(block.timestamp + 1 days);
+    assertEq(_vault.totalAssets(), _IN + Math.mulDiv(_IN, _RATE * 1 days, 1e4 * _YEAR));
+  }
+
+  /// @dev With the rate at zero the clock still runs, so the time is not stored up at the rate set after
+  function test_AYearAtARateOfZeroStoresUpNoAllowance() external {
+    _vault.setMaxRate(0);
+    vm.warp(block.timestamp + _YEAR);
+    _vault.accrue();
+    _vault.setMaxRate(_RATE);
+    _asset.mint(address(_portfolio), _IN);
+    vm.warp(block.timestamp + 1 days);
+    assertEq(_vault.totalAssets(), _IN + Math.mulDiv(_IN, _RATE * 1 days, 1e4 * _YEAR));
+  }
+
   function test_ALossCountsAtOnce() external {
     _allocate(_IN);
     _target.lose(100e6);
@@ -1827,11 +1847,22 @@ contract Gated4626VaultPortfolio_CountedToNothing is Gated4626VaultPortfolioTest
   }
 
   function test_DepositsCloseForGood() external {
+    _asset.mint(address(_portfolio), 1);
     assertTrue(_vault.exitOnly());
     assertEq(_vault.maxDeposit(_alice), 0);
     assertEq(_vault.maxMint(_alice), 0);
     vm.expectRevert(abi.encodeWithSelector(ERC4626Upgradeable.ERC4626ExceededMaxDeposit.selector, _alice, _IN, 0));
     _deposit(_alice, _IN);
+  }
+
+  /// @dev While the portfolio reads nothing dealing stops: a holder redeeming then would burn its shares for nothing
+  function test_WhileThePortfolioReadsNothingNobodyRedeems() external {
+    assertEq(_portfolio.pricedValue(), 0);
+    assertEq(_vault.maxRedeem(_bob), 0);
+    assertEq(_vault.maxDeposit(_bob), 0);
+    vm.expectRevert(abi.encodeWithSelector(ERC4626Upgradeable.ERC4626ExceededMaxRedeem.selector, _bob, 1, 0));
+    vm.prank(_bob);
+    _vault.redeem(1, _bob, _bob);
   }
 
   /// @dev Without this, a deposit buys at a total of nothing and takes what the portfolio still holds

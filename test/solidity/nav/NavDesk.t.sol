@@ -6,6 +6,7 @@ import {IERC20} from '@openzeppelin/contracts/token/ERC20/IERC20.sol';
 import {Pausable} from '@openzeppelin/contracts/utils/Pausable.sol';
 import {Math} from '@openzeppelin/contracts/utils/math/Math.sol';
 import {Test} from 'forge-std/Test.sol';
+import {Vm} from 'forge-std/Vm.sol';
 
 import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
 import {IGated7540Vault} from 'interfaces/IGated7540Vault.sol';
@@ -1685,6 +1686,23 @@ contract NavDesk_WithAPortfolio is NavDeskTest {
     uint256 _asOf = block.timestamp;
     vm.prank(_reporter);
     _desk.propose(_reported, _REPORT, _asOf, _moves);
+  }
+
+  /// @dev The value is read before the freshness, as the 4626 reads it
+  function test_AProposalReadsTheValueFirst() external {
+    _close();
+    uint256 _moves = _portfolio.moves();
+    vm.startStateDiffRecording();
+    _proposeAgainst(0, _moves);
+    Vm.AccountAccess[] memory _accesses = vm.stopAndReturnStateDiff();
+    (uint256 _valueAt, uint256 _freshAt) = (type(uint256).max, type(uint256).max);
+    for (uint256 _i; _i < _accesses.length; ++_i) {
+      if (_accesses[_i].account != address(_portfolio) || _accesses[_i].data.length < 4) continue;
+      bytes4 _selector = bytes4(_accesses[_i].data);
+      if (_selector == Portfolio.pricedValue.selector && _valueAt == type(uint256).max) _valueAt = _i;
+      if (_selector == Portfolio.priceFresh.selector && _freshAt == type(uint256).max) _freshAt = _i;
+    }
+    assertLt(_valueAt, _freshAt);
   }
 
   function test_APortfolioForAnotherAssetIsRefused() external {

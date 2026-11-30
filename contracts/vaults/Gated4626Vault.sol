@@ -224,7 +224,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     Gated4626Storage storage $ = _getGated4626Storage();
     address _portfolio = $.portfolio;
     if (_portfolio == address(0)) return super.totalAssets();
-    (bool _stopped, uint256 _counted, uint256 _supply) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _counted, uint256 _supply,) = _countAndCheck($, IPortfolio(_portfolio));
     _total = _stopped ? _counted : _netTotalAssets($, _counted, _supply);
   }
 
@@ -362,9 +362,9 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_mintProbe(_receiver) != Reasons.TRANSFER_OK) return (true, 0, 0);
       return (false, super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
     if (_stopped) return (true, 0, 0);
-    _recordAccrual($, _counted, _shareSupply);
+    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_mintProbe(_receiver) != Reasons.TRANSFER_OK || $.exitOnly || _writtenOff(IPortfolio(_portfolio))) {
       return (true, 0, 0);
     }
@@ -415,9 +415,9 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
       return (_unfrozenBalance(_owner), super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
     if (_stopped) return (0, 0, 0);
-    _recordAccrual($, _counted, _shareSupply);
+    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
     _total = $.last;
     _supply = _shareSupply;
@@ -438,7 +438,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _portfolio = $.portfolio;
     if (_portfolio == address(0)) return false;
     if ($.exitOnly || _writtenOff(IPortfolio(_portfolio))) return true;
-    (bool _stopped, uint256 _counted, uint256 _supply) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _counted, uint256 _supply,) = _countAndCheck($, IPortfolio(_portfolio));
     _closed = _stopped || _fellTooFar(_counted, $.last, _supply);
   }
 
@@ -453,7 +453,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     if ($.exitOnly) return true;
     if (_portfolio == address(0)) return false;
     if (_writtenOff(IPortfolio(_portfolio))) return true;
-    (bool _stopped, uint256 _counted, uint256 _supply) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _counted, uint256 _supply,) = _countAndCheck($, IPortfolio(_portfolio));
     _closed = !_stopped && _fellTooFar(_counted, $.last, _supply);
   }
 
@@ -480,7 +480,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       }
       bool _stopped;
       uint256 _counted;
-      (_stopped, _counted, _supply) = _countAndCheck($, IPortfolio(_portfolio));
+      (_stopped, _counted, _supply,) = _countAndCheck($, IPortfolio(_portfolio));
       if (_stopped) return (0, 0, 0);
       _total = _netTotalAssets($, _counted, _supply);
       _maxShares = _capToLiquid(_portfolio, _unfrozen, _total, _supply);

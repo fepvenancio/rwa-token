@@ -448,8 +448,8 @@ Further limits recorded during review:
   read, or that its target will not pay out, must be written off first, which leaves the vault exit-only. A replacement keeps the limit's clock, so the next count
   allows what it would have allowed anyway, at the rate the call names. Pinned by
   `Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_Replacement`.
-- **A read of nothing stops a 4626, and a fall of more than half closes its deposits.** While the value net of fees reads nothing although holders
-  have a value counted, `totalAssets()` reads zero, nothing is written down and deposits and withdrawals stop, so a holder
+- **A read of nothing stops a 4626, and a fall of more than half closes its deposits.** While the value net of fees reads nothing with `1e6` share
+  units or more, `totalAssets()` reads zero, nothing is written down and deposits and withdrawals stop, so a holder
   cannot sell for nothing, nobody buys for nothing, and the value can come back under the limit. A write-off that leaves
   nothing is one too: there is nothing to redeem until money comes back. A low read that is not
   nothing counts at once, and recovers at `maxRate`. A count that finds the value fallen by more than half closes deposits
@@ -491,7 +491,7 @@ Further limits recorded during review:
   data reverts the whole batch with no index. Batches are atomic, so nothing moves.
 - **A feeder class stops dealing when its master does, and not when its master is exit-only.** `Gated4626Adapter.fresh()`
   is false while its target is paused, while the target's portfolio gives no fresh price, and while the target reads nothing
-  although its holders have a value counted; a read that fails counts as "does not deal". It is not false for an exit-only
+  with `1e6` share units or more; a read that fails counts as "does not deal". It is not false for an exit-only
   target, which would stop the class's redemptions too, so whoever writes off an adapter on a master closes deposits on its
   classes by policy: the timelock sets each class's `CredentialRule` policy to admit no receiver. The third condition
   copies the vault's own rule, so an upgrade that changes when a `Gated4626Vault` stops dealing needs a new adapter. The
@@ -570,7 +570,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `HolderRestrictionRule` `setLockup` | `uninitialized-local` | The stored unlock time starts at zero, the value of a cleared lockup |
 | `Gated7540Settlement` `settlePeriod`, `_strike`, `_net` | `reentrancy-no-eth`, `boolean-cst`, `arbitrary-send-erc20` | The book is written before the burn and `_net` writes no state: what Slither reads as a write is the storage pointer. A boolean mapping key is not a misused constant. The settler names the cash account, and only one that approved the vault can be pulled from; the role belongs to a `NavDesk`, and `SETTLER_ROLE` is timelock-granted |
 | `Distributor.approve` | `arbitrary-send-erc20` | It pulls from the funder a maker named and a different checker approved, and only an account that approved this contract can be pulled from |
-| `NavDesk` | `incorrect-equality`, `unused-return`, `uninitialized-local` | Zero means nothing on the table, nothing accepted or no mark yet, not a balance. The unclaimed shares say nothing about whether a period is stuck, and the supply nothing about which period is closed. Of a period's book, the limit wants only what its deposits paid. A proposal is filled in a field at a time |
+| `NavDesk` | `incorrect-equality`, `unused-return`, `uninitialized-local` | Zero means nothing on the table, nothing accepted, no mark yet or a period struck with no shares, not a balance, and a plug compares the block with the adoption's. The unclaimed shares say nothing about whether a period is stuck, and the supply nothing about which period is closed. Of a period's book, the limit wants only what its deposits paid. A proposal is filled in a field at a time |
 | `ERC4626CallValidator` | `unused-state` | Slither does not see a constant used as a slice's bound |
 | `SignedEntry` | `arbitrary-send-erc20`, `arbitrary-send-erc20-permit`, `reentrancy-events`, `unused-return` | The investor signed the entry naming these assets, checked first. What it bought is known only after the vault's call, and the nonce was spent before it. A 7540 request returns the aggregated id, 0, which says nothing |
 | `SignedExit` | `reentrancy-events`, `calls-loop`, `unused-return` | What an exit or a claim delivered is known only after the vault's call, so its event follows it; an exit's nonce is spent before any call and a claim keeps no state. `claimFor` calls the vault for each controller on purpose, and a hostile vault gains nothing: the contract holds nothing. `requestRedeem` returns the aggregated request id, 0 |
@@ -580,7 +580,8 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `SettlementWindowRule` | `weak-prng` | Calendar arithmetic on the timestamp, not randomness |
 | `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
 | `Portfolio` `_allocate`, `_deallocate` | `reentrancy-benign`, `reentrancy-events`, `reentrancy-balance` | The guard is held, the adapter is attested, and what the move changed can only be measured after the call: the balance read before it is the point of the comparison. A reentrant target is refused (`test_AReentrantTargetCannotAllocateAgainMidCall`) |
-| `Portfolio` `allocate`, `_deallocate`, `removeAdapter` | `incorrect-equality` | A zero test on a caller's argument, and the definition of an empty adapter. A donation only delays a removal until the allocator brings it back |
+| `Portfolio` `allocate`, `_deallocate`, `removeAdapter` | `incorrect-equality`, `uninitialized-local` | A zero test on a caller's argument, and the definition of an empty adapter. A donation only delays a removal until the allocator brings it back. In `_deallocate` the value before the move is read only for a priced adapter, and used only for one |
+| `ERC4626Adapter` `deallocate` | `incorrect-equality` | Whether the portfolio asks for the whole value as the target reads it, which is then taken by redeeming every share; anything else is a part |
 | `Portfolio` `_takeOff`, `ERC4626Adapter` `allocate`, `deallocate` | `unused-return` | The list removal is false only if the adapter was not there, which the caller has checked; the portfolio measures what a target move changed |
 | `Gated7540Vault` | `missing-inheritance` | `IERC7575` re-declares inherited ERC-4626 functions; conformance pinned by ERC-165 id `0x2f0a18c5` |
 | `Gated7540Vault` `requestDeposit` | `arbitrary-send-erc20` | `owner` is the caller or an approved operator. Fuzzed: a non-operator with a victim owner reverts and moves nothing. Removing the guard fails 2 tests |
