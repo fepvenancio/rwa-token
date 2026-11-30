@@ -103,7 +103,7 @@ contract Gated4626AdapterUnit_Fresh is Gated4626AdapterUnitTest {
     assertTrue(_adapter.fresh(), 'and it asks for nothing more');
   }
 
-  /// @dev The second arm of the vault's `_dealingStopped`: holders have a value counted and the portfolio reads no more than the fees owed
+  /// @dev The second arm of the vault's stop: share units remain and the portfolio reads no more than the fees owed
   function test_WhenTheTargetReadsNothing_ItIsNotFresh() external {
     _targetPortfolioIs(true, 5e6);
     assertFalse(_adapter.fresh(), 'the value equals the fees owed');
@@ -113,10 +113,11 @@ contract Gated4626AdapterUnit_Fresh is Gated4626AdapterUnitTest {
     assertTrue(_adapter.fresh(), 'one unit above the fees owed is a value');
   }
 
-  function test_AReadOfNothingWithNothingCountedIsFresh() external {
+  /// @dev With share units left the target stops whatever it counted last, as a vault counted to nothing does
+  function test_AReadOfNothingWithNothingCountedIsNotFresh() external {
     _targetPortfolioIs(true, 0);
     _targetIs(false, _targetPortfolio, 0, 1000e12, 5e6);
-    assertTrue(_adapter.fresh());
+    assertFalse(_adapter.fresh());
   }
 
   function test_AReadOfNothingWithFewerShareUnitsThanOneUnitBuysIsFresh() external {
@@ -141,7 +142,7 @@ contract Gated4626AdapterUnit_Fresh is Gated4626AdapterUnitTest {
     _priced = bound(_priced, 0, 3);
     _targetIs(_paused, _targetPortfolio, _last, _supply, _owed);
     _targetPortfolioIs(_priceFresh, _priced);
-    bool _stopped = _paused || !_priceFresh || (_last != 0 && _supply >= 1e6 && _priced <= _owed);
+    bool _stopped = _paused || !_priceFresh || (_supply >= 1e6 && _priced <= _owed);
     assertEq(_adapter.fresh(), !_stopped);
   }
 
@@ -205,12 +206,8 @@ contract Gated4626AdapterUnit_FailedReads is Gated4626AdapterUnitTest {
     _assertNotFreshAndNoRevert();
   }
 
-  function test_ATargetThatCannotGiveWhatItCountedOwesOrIssuedIsNotFresh() external {
-    bytes[3] memory _calls = [
-      abi.encodeCall(IGated4626Vault.lastCounted, ()),
-      abi.encodeCall(IERC20.totalSupply, ()),
-      abi.encodeCall(IGated4626Vault.feesOwed, ())
-    ];
+  function test_ATargetThatCannotGiveWhatItOwesOrIssuedIsNotFresh() external {
+    bytes[2] memory _calls = [abi.encodeCall(IERC20.totalSupply, ()), abi.encodeCall(IGated4626Vault.feesOwed, ())];
     for (uint256 _i; _i < _calls.length; ++_i) {
       uint256 _snapshot = vm.snapshotState();
       vm.mockCallRevert(_target, _calls[_i], 'outage');

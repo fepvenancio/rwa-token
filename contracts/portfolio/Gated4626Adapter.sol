@@ -65,13 +65,12 @@ contract Gated4626Adapter is ERC4626Adapter {
     (_ok, _answer) = _ask(_portfolio, abi.encodeCall(IPortfolio.priceFresh, ()));
     if (!_ok || _answer == 0) return false;
 
-    // All four are read before any is used: one that cannot be read is no answer, whatever the others say.
-    (bool _okLast, uint256 _last) = _ask(_target, abi.encodeCall(IGated4626Vault.lastCounted, ()));
+    // All three are read before any is used: one that cannot be read is no answer, whatever the others say.
     (bool _okSupply, uint256 _supply) = _ask(_target, abi.encodeCall(IERC20.totalSupply, ()));
     (bool _okOwed, uint256 _owed) = _ask(_target, abi.encodeCall(IGated4626Vault.feesOwed, ()));
     (bool _okPriced, uint256 _priced) = _ask(_portfolio, abi.encodeCall(IPortfolio.pricedValue, ()));
-    if (!_okLast || !_okSupply || !_okOwed || !_okPriced) return false;
-    // The vault's own rule for a read of nothing, which it does not write down and does not deal through.
-    _deals = !(_last != 0 && _supply >= _VIRTUAL_SHARES && _priced <= _owed);
+    if (!_okSupply || !_okOwed || !_okPriced) return false;
+    // The vault's own rule for a read of nothing with share units left, which it does not deal through.
+    _deals = !(_supply >= _VIRTUAL_SHARES && _priced <= _owed);
   }
 }

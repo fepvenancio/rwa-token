@@ -51,7 +51,7 @@ contract Gated7540Settlement is Gated7540Common {
   }
 
   /// @notice Closes the open period and opens the next, as `IGated7540Vault.closePeriod` specifies
-  function closePeriod() external onlyRole(_SETTLER_ROLE) {
+  function closePeriod() external onlyRole(_SETTLER_ROLE) whenNotPaused {
     Gated7540Storage storage $ = _getGated7540Storage();
     uint64 _open = $.openPeriod;
     uint64 _next = $.settledPeriod + 1;

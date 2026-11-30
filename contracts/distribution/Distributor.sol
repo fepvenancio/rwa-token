@@ -253,9 +253,8 @@ contract Distributor is IDistributor {
       emit DistributionClaimed(_id, _holder, _amount);
     } else {
       hasClaimed[_id][_holder] = false;
-      unchecked {
-        _d.claimed = _claimed;
-      }
+      // Taken off, not written back: a claim made from inside the payment, by an asset that then answered false, stands.
+      _d.claimed -= _amount;
       emit DistributionClaimSkipped(_id, _holder, ClaimSkip.PAYMENT_FAILED);
     }
   }

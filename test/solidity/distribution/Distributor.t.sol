@@ -724,3 +724,71 @@ contract Distributor_Sweep is DistributorTest {
     assertEq(_asset.balanceOf(_funder), _before);
   }
 }
+
+/// @notice An asset that claims another row from inside a payment and then answers false without reverting: what that
+///         nested claim did stands, so taking this payment back must not take the nested one's count with it
+contract DistributorFalseAnsweringAsset is ERC20 {
+  Distributor public distributor;
+  address public failFor;
+  uint256 public nestedId;
+  address public nestedHolder;
+  uint256 public nestedAmount;
+  bytes32[] public nestedProof;
+
+  constructor() ERC20('False', 'FLS') {}
+
+  function mint(
+    address _to,
+    uint256 _amount
+  ) external {
+    _mint(_to, _amount);
+  }
+
+  function nest(
+    Distributor _distributor,
+    address _failFor,
+    uint256 _id,
+    address _holder,
+    uint256 _amount,
+    bytes32[] calldata _proof
+  ) external {
+    (distributor, failFor, nestedId, nestedHolder, nestedAmount, nestedProof) =
+    (_distributor, _failFor, _id, _holder, _amount, _proof);
+  }
+
+  function transfer(
+    address _to,
+    uint256 _value
+  ) public override returns (bool _ok) {
+    if (_to == failFor) {
+      failFor = address(0);
+      distributor.claim(nestedId, nestedHolder, nestedAmount, nestedProof);
+      return false;
+    }
+    _ok = super.transfer(_to, _value);
+  }
+}
+
+contract Distributor_APaymentAnsweredFalse is DistributorTest {
+  function test_ANestedClaimKeepsItsCount() external {
+    DistributorFalseAnsweringAsset _false = new DistributorFalseAnsweringAsset();
+    _false.mint(_funder, _TOTAL);
+    vm.prank(_funder);
+    _false.approve(address(_distributor), type(uint256).max);
+    vm.prank(_maker);
+    uint256 _id = _distributor.propose(_root, IERC20(address(_false)), _TOTAL, _EXPIRY, _funder);
+    vm.prank(_checker);
+    _distributor.approve(_id);
+    _false.nest(_distributor, _alice, _id, _bob, _BOB_SHARE, _proof(_leaf(_alice, _ALICE_SHARE)));
+
+    address[] memory _holders = new address[](1);
+    uint256[] memory _amounts = new uint256[](1);
+    bytes32[][] memory _proofs = new bytes32[][](1);
+    (_holders[0], _amounts[0], _proofs[0]) = (_alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+    assertEq(_distributor.claimBatch(_id, _holders, _amounts, _proofs), 0);
+    assertEq(_false.balanceOf(_bob), _BOB_SHARE);
+    assertEq(_false.balanceOf(_alice), 0);
+    assertFalse(_distributor.hasClaimed(_id, _alice));
+    assertEq(_distributor.distributionOf(_id).claimed, _BOB_SHARE, 'the nested claim stays counted');
+  }
+}

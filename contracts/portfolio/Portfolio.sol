@@ -122,7 +122,7 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     // slither-disable-next-line incorrect-equality
     bool _empty = _plug.reported()
       ? ASSET.balanceOf(_adapter) == 0 && allocationOf[_adapter] == 0
-      : _plug.fresh() && _plug.value() == 0;
+      : _plug.value() == 0 && _plug.fresh();
     if (!_empty) revert Portfolio_NotEmpty(_adapter);
     _takeOff(_adapter);
     emit AdapterRemoved(_adapter);
@@ -330,8 +330,15 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     // slither-disable-next-line incorrect-equality
     if (_assets == 0) revert Portfolio_ZeroAmount();
     IAdapter _plug = IAdapter(_adapter);
-    bool _priced = !_plug.reported() && _plug.fresh();
-    uint256 _before = _priced ? _plug.value() : 0;
+    // The value is read before the freshness: a read that ran out of gas inside leaves too little for a fresh answer.
+    // Read below for a priced adapter, and unused for any other.
+    // slither-disable-next-line uninitialized-local
+    uint256 _before;
+    bool _priced = !_plug.reported();
+    if (_priced) {
+      _before = _plug.value();
+      _priced = _plug.fresh();
+    }
     uint256 _idle = ASSET.balanceOf(address(this));
     // The guard is held, the adapter is attested, and what arrived can only be measured after the call.
     // slither-disable-start reentrancy-benign,reentrancy-events,reentrancy-balance
@@ -342,9 +349,9 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     if (_received < _assets) revert Portfolio_ShortReturn(_adapter, _assets, _received);
 
     uint256 _taken = _assets;
-    if (_priced && _plug.fresh()) {
+    if (_priced) {
       uint256 _after = _plug.value();
-      _taken = _before > _after ? _before - _after : 0;
+      if (_plug.fresh()) _taken = _before > _after ? _before - _after : 0;
     }
     uint256 _allocation = allocationOf[_adapter];
     if (_taken > _allocation) _taken = _allocation;

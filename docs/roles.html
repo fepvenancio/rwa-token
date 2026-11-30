@@ -575,7 +575,7 @@
         <tr><td><code>accrue</code>, <code>setPortfolio</code>, <code>setFeeModel</code>, <code>setMaxRate</code></td><td class="ok">works: none checks the pause</td></tr>
         <tr><td rowspan="10"><code>Gated7540Vault</code></td><td><code>requestDeposit</code></td><td class="no">reverts <code>Gated7540Vault_ControllerNotEligible(PAUSED)</code></td></tr>
         <tr><td><code>requestRedeem</code></td><td class="no">reverts <code>ERC8473PolicyRejected(PAUSED)</code></td></tr>
-        <tr><td><code>closePeriod</code></td><td class="ok">works: a period can close during a pause</td></tr>
+        <tr><td><code>closePeriod</code></td><td class="no">reverts <code>EnforcedPause()</code>: the open period stays open, so its requests stay the agent's</td></tr>
         <tr><td><code>settlePeriod</code></td><td class="no">reverts <code>EnforcedPause()</code></td></tr>
         <tr><td><code>rejectDepositRequest</code></td><td class="ok">works: it moves the asset only, no shares</td></tr>
         <tr><td><code>rejectRedeemRequest</code></td><td class="no">reverts <code>ERC8473PolicyRejected(PAUSED)</code>; the shares stay in escrow</td></tr>
@@ -583,7 +583,8 @@
         <tr><td><code>deposit</code>, <code>mint</code> (claims)</td><td class="no">reverts <code>Gated7540Vault_ControllerNotEligible(PAUSED)</code></td></tr>
         <tr><td><code>redeem</code>, <code>withdraw</code> (claims)</td><td class="no">reverts <code>EnforcedPause()</code></td></tr>
         <tr><td><code>setOperator</code></td><td class="ok">works</td></tr>
-        <tr><td rowspan="3"><code>NavDesk</code>, its vault paused</td><td><code>closePeriod</code>, <code>propose</code>, <code>accept</code>, <code>cancel</code></td><td class="ok">works: none checks the pause</td></tr>
+        <tr><td rowspan="4"><code>NavDesk</code>, its vault paused</td><td><code>closePeriod</code></td><td class="no">reverts <code>EnforcedPause()</code>, from the vault</td></tr>
+        <tr><td><code>propose</code>, <code>accept</code>, <code>cancel</code></td><td class="ok">works: none checks the pause</td></tr>
         <tr><td><code>execute</code></td><td class="no">reverts <code>EnforcedPause()</code>, from the vault; the proposal stays on the table</td></tr>
         <tr><td><code>refundRequest</code>, <code>recoverRequest</code></td><td><span class="ok">works</span> for a deposit's refund and a recovery; a redemption's refund reverts <code>ERC8473PolicyRejected(PAUSED)</code></td></tr>
         <tr><td rowspan="3"><code>Portfolio</code>, <code>GuardedAccount</code>, the vault paused</td><td><code>Portfolio.allocate</code></td><td class="no">reverts <code>Portfolio_VaultPaused</code></td></tr>

@@ -248,7 +248,7 @@ A lot can change between a request and its claim, so the vault asks again at the
 
 Each of these reverts `settlePeriod` and leaves the period closed and its requests pending.
 
-- **A pause.** `EnforcedPause` (`test_WhenPaused_SettlingReverts`). `closePeriod` has no pause check, so a period can still close during one.
+- **A pause.** `EnforcedPause` (`test_WhenPaused_SettlingReverts`), and so does `closePeriod` (`test_WhenPaused_ClosingReverts`): the open period stays open, so the agent can still reject or recover its requests at once.
 - **A refused burn, when the settlement takes redemptions.** A freeze on the vault's own address in [`HolderRestrictionRule`](HolderRestrictionRule.md) gives `SENDER_FROZEN` (`test_WhenTheVaultItselfIsFrozen_SettlementStops`), and a lockup there gives `LOCKED_UP`. A period with deposits only, or a limit of zero, has no burn and settles regardless. A vault that is not a class under the fund's installed rule gives `NOT_FUND_CLASS`.
 - **The cash account, when money must come from it.** Short of funds or without an allowance: the asset's `ERC20InsufficientBalance` or `ERC20InsufficientAllowance` (`test_WhenTheCashAccountIsShort_SettlementReverts`, `test_WhenTheCashAccountHasNotApproved_SettlementReverts`).
 - **The balance audit.** `Gated7540Vault_BalanceAudit(held, owed)`.
@@ -278,7 +278,7 @@ The guardian's `pause()` stops every share movement except a forced one. The vau
 |---|---|---|
 | `requestDeposit` | refused: `Gated7540Vault_ControllerNotEligible(PAUSED)` | The mint probe sees the pause. |
 | `requestRedeem` | refused: `ERC8473PolicyRejected(PAUSED)` | The escrow transfer. |
-| `closePeriod` | works | No movement and no pause check. |
+| `closePeriod` | refused: `EnforcedPause()` | OpenZeppelin's `whenNotPaused`. The open period's requests stay the agent's. |
 | `settlePeriod` | refused: `EnforcedPause()` | OpenZeppelin's `whenNotPaused`. |
 | `rejectDepositRequest` | works | An asset transfer only. |
 | `rejectRedeemRequest` | refused: `ERC8473PolicyRejected(PAUSED)` | An ordinary share transfer. The shares stay in escrow. |
@@ -309,7 +309,7 @@ Operators are full delegates, as ERC-7540 defines them. An operator of an owner 
 |---|---|---|
 | `requestDeposit(assets, controller, owner)` | The owner or its operator | Takes `assets` from the owner into the vault, pending for the controller in the open period. Returns request id 0. Reverts: `Gated7540Vault_ZeroAmount`, `Gated7540Vault_ZeroAddress`, `Gated7540Vault_Unauthorized(caller)`, `Gated7540Vault_ControllerNotEligible(reason)`, `Gated7540Vault_EarlierRequestUnsettled(period)`, `GatedVault_ThirdPartyNotEligible`, and `SafeCastOverflowedUintDowncast` for an amount above 128 bits. |
 | `requestRedeem(shares, controller, owner)` | The owner, its operator, or a spender with share allowance | Moves `shares` from the owner into escrow, pending for the controller in the open period. Returns request id 0. Reverts: `Gated7540Vault_ZeroAmount`, `Gated7540Vault_ZeroAddress`, `ERC20InsufficientAllowance`, `Gated7540Vault_EarlierRequestUnsettled(period)`, `GatedVault_ThirdPartyNotEligible`, `ERC8473PolicyRejected(reason)`, `ERC7943InsufficientUnfrozenBalance`, `ERC20InsufficientBalance`. |
-| `closePeriod()` | `SETTLER_ROLE` | Closes the open period and opens the next. Emits `PeriodClosed(period)`. Reverts: `Gated7540Vault_PeriodUnsettled(period)`. |
+| `closePeriod()` | `SETTLER_ROLE`, not while paused | Closes the open period and opens the next. Emits `PeriodClosed(period)`. Reverts: `Gated7540Vault_PeriodUnsettled(period)`, `EnforcedPause()`. |
 | `settlePeriod(nav, fee, cash, feeRecipient, redeemLimit)` | `SETTLER_ROLE`, not while paused | Deals the closed period at one price ([above](#settle)), taking at most `redeemLimit` shares from its redemptions ([part fills](#part-fills)). Emits `PeriodSettled`. Reverts: `EnforcedPause`, `Gated7540Vault_NoClosedPeriod`, `Gated7540Vault_BalanceAudit(held, owed)`, `ERC8473PolicyRejected(reason)`, the asset's errors. |
 | `deposit(assets, receiver, controller)`, `mint(shares, receiver, controller)` | The controller or its operator | Claims settled deposit shares: mints them to the receiver. Emits `Deposit(controller, receiver, assets, shares)`. Reverts: `Gated7540Vault_Unauthorized`, `Gated7540Vault_ControllerNotEligible`, `Gated7540Vault_ZeroAmount`, `Gated7540Vault_ExceedsClaimable(requested, claimable)`, `ERC8473PolicyRejected(reason)`. |
 | `deposit(assets, receiver)`, `mint(shares, receiver)` | The caller, as controller | The same claim, for the caller's own request. Reverts: As above, without `Gated7540Vault_Unauthorized`. |
