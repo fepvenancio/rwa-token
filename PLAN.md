@@ -5814,6 +5814,8 @@ Twelve lenses found nothing above Low outside batch 3's changes to `Gated4626Vau
 
 **Not done.** The planted-bug list. CLAUDE.md §7's count of the 4626's handed functions, which the owner's file should now give as five, with the count and the write-off from inside. The port of batches 1 to 4 to `main`.
 
+**A fourth review (2026-11-30)** found one item: `Portfolio._allocate` asked the freshness before the value, before the move and after it, the last place in the code that did. Swapped, with a test that pairs the reads on each side of the adapter's own `allocate` and failed on both before the swap. `npx hardhat test`: 2592 passing (2354 solidity, 238 nodejs); the isolated profile 2354; Slither 0 results; Halmos 26 of 26; upgrades 8 of 8; the reproducible build agrees (39 contracts); fmt, solhint, `forge lint` and `tsc` clean.
+
 ## Open questions for the owner
 1. One stack per issuer, legos, and vaults that invest: no code waits on an answer. Counsel's view on P27 and the issuer's country belong to the legal work in step 5, and only a different view on P27 would reopen a contract.
 2. Credential layer: none left. On 2026-10-30 the owner confirmed decisions 11, 12, 13, 15, 16 and 17 as built (17 at the measured +8,179 gas on a transfer). Decision 14 is moot, since `IdentityRule` was removed in the cleanup. Decisions 8 and 9 are recorded in the credential section's table.

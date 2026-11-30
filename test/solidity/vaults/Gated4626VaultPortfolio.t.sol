@@ -2117,6 +2117,34 @@ contract Gated4626VaultPortfolio_ReadOrder is Gated4626VaultPortfolioTest {
     assertLt(_valueAt, _freshAt);
   }
 
+  /// @dev Both before the move and after it: the reads nearest to the adapter's own `allocate` on each side
+  function test_AnAllocationReadsTheValueFirst() external {
+    vm.startStateDiffRecording();
+    _allocate(_IN / 2);
+    Vm.AccountAccess[] memory _accesses = vm.stopAndReturnStateDiff();
+    uint256 _move = type(uint256).max;
+    for (uint256 _i; _i < _accesses.length; ++_i) {
+      if (_accesses[_i].account != address(_adapter) || _accesses[_i].data.length < 4) continue;
+      if (bytes4(_accesses[_i].data) == ERC4626Adapter.allocate.selector) _move = _i;
+    }
+    assertLt(_move, _accesses.length);
+    (uint256 _valueBefore, uint256 _freshBefore, uint256 _valueAfter, uint256 _freshAfter) =
+      (0, 0, type(uint256).max, type(uint256).max);
+    for (uint256 _i; _i < _accesses.length; ++_i) {
+      if (_accesses[_i].account != address(_adapter) || _accesses[_i].data.length < 4) continue;
+      bytes4 _selector = bytes4(_accesses[_i].data);
+      if (_i < _move) {
+        if (_selector == ERC4626Adapter.value.selector) _valueBefore = _i;
+        if (_selector == ERC4626Adapter.fresh.selector) _freshBefore = _i;
+      } else if (_i > _move) {
+        if (_selector == ERC4626Adapter.value.selector && _valueAfter == type(uint256).max) _valueAfter = _i;
+        if (_selector == ERC4626Adapter.fresh.selector && _freshAfter == type(uint256).max) _freshAfter = _i;
+      }
+    }
+    assertLt(_valueBefore, _freshBefore, 'before the move');
+    assertLt(_valueAfter, _freshAfter, 'after the move');
+  }
+
   function test_ARemovalReadsTheValueFirst() external {
     vm.startStateDiffRecording();
     _portfolio.removeAdapter(address(_adapter));

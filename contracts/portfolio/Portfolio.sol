@@ -297,8 +297,9 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
   ) private nonReentrant {
     IAdapter _plug = IAdapter(_adapter);
     bool _priced = !_plug.reported();
-    if (_priced && !_plug.fresh()) revert Portfolio_StalePrice(_adapter);
+    // The value before the freshness, as everywhere: a read that ran out of gas inside leaves too little for a fresh answer.
     uint256 _before = _priced ? _plug.value() : 0;
+    if (_priced && !_plug.fresh()) revert Portfolio_StalePrice(_adapter);
     ASSET.safeTransfer(_adapter, _assets);
     // The guard is held, the adapter is attested, and the change can only be measured after the call.
     // slither-disable-start reentrancy-benign,reentrancy-events
@@ -308,8 +309,8 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
 
     uint256 _added = _assets;
     if (_priced) {
-      if (!_plug.fresh()) revert Portfolio_StalePrice(_adapter);
       uint256 _after = _plug.value();
+      if (!_plug.fresh()) revert Portfolio_StalePrice(_adapter);
       _added = _after > _before ? _after - _before : 0;
     }
     if (_added < _minAdded) revert Portfolio_ShortAllocation(_adapter, _minAdded, _added);
