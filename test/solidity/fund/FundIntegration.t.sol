@@ -765,9 +765,36 @@ contract FundIntegration_Integrity is FundIntegrationTest {
     assertTrue(_fund.isClassIntact(address(_token)));
     assertEq(_fund.firstBrokenClass(), address(_vault4626));
 
+    // A registered class does not take the rule back, with holders or without: its empty supply does not say that
+    // nobody left it uncounted.
+    vm.expectRevert(
+      abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, address(_vault4626))
+    );
     _hook.setRules(address(_vault4626), _rules(_fundRule));
-    assertTrue(_fund.isClassIntact(address(_vault4626)));
-    assertEq(_fund.firstBrokenClass(), address(0));
+    assertFalse(_fund.isClassIntact(address(_vault4626)));
+    assertEq(_fund.firstBrokenClass(), address(_vault4626));
+  }
+
+  /// @dev The holders of a class leave it while it does not list the rule, so the fund still counts them. Emptied,
+  ///      the class cannot list the rule again over that count
+  function test_WhenAClassIsEmptiedWithoutTheRule_ItCannotTakeItBackOverAStaleCount() external {
+    _mintToken(_alice, 1 ether);
+    _mintToken(_bob, 1 ether);
+    assertEq(_fund.holderCount(), 2);
+    IComplianceRule[] memory _without = new IComplianceRule[](2);
+    _without[0] = _identityRule;
+    _without[1] = _restrictionRule;
+    _hook.setRules(address(_token), _without);
+    vm.startPrank(_burner);
+    _token.burn(_alice, 1 ether);
+    _token.burn(_bob, 1 ether);
+    vm.stopPrank();
+    assertEq(_token.totalSupply(), 0);
+    assertEq(_fund.holderCount(), 2, 'counted, with nobody holding');
+
+    vm.expectRevert(abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, address(_token)));
+    _hook.setRules(address(_token), _rules(_fundRule));
+    assertFalse(_fund.isClassIntact(address(_token)));
   }
 
   /// @dev With holders, the same two calls no longer bring the rule back: the movements in between were not counted

@@ -84,9 +84,10 @@ contract GuardedAccount is IGuardedAccount {
     uint256 _count = _calls.length;
     // All or nothing, by design: a batch that moves money must not half-run.
     // aderyn-ignore-next-line(require-revert-in-loop)
-    for (uint256 _i; _i < _count; ++_i) {
-      address _target = _calls[_i].target;
-      bytes calldata _data = _calls[_i].data;
+    for (uint256 _i; _i < _count;) {
+      Call calldata _call = _calls[_i];
+      address _target = _call.target;
+      bytes calldata _data = _call.data;
       bytes4 _selector = _data.length < 4 ? bytes4(0) : bytes4(_data);
       address _validator = validatorOf[_target][_selector];
       if (_validator == address(0) || !ICallValidator(_validator).validate(address(this), _target, _data)) {
@@ -97,6 +98,9 @@ contract GuardedAccount is IGuardedAccount {
       // Each call's event comes before that call; in a batch it follows the earlier calls, which is the order made.
       // slither-disable-next-line unused-return,reentrancy-events
       Address.functionCall(_target, _data); // aderyn-ignore(unchecked-return)
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -156,7 +160,7 @@ contract GuardedAccount is IGuardedAccount {
 
   /// @inheritdoc IAdapter
   function riskIds() external view returns (bytes32[] memory _ids) {
-    bool _shared = SHARED_RISK_ID != bytes32(0);
+    bool _shared = SHARED_RISK_ID != bytes32(0) && SHARED_RISK_ID != RISK_ID;
     _ids = new bytes32[](_shared ? 2 : 1);
     _ids[0] = RISK_ID;
     if (_shared) _ids[1] = SHARED_RISK_ID;

@@ -88,4 +88,11 @@ contract GovernanceTimelock is TimelockController, IGovernanceTimelock {
   function getMinDelay() public view override returns (uint256 _currentDelay) {
     _currentDelay = _delay;
   }
+
+  /// @inheritdoc TimelockController
+  function supportsInterface(
+    bytes4 _interfaceId
+  ) public view override returns (bool _supported) {
+    _supported = _interfaceId == type(IGovernanceTimelock).interfaceId || super.supportsInterface(_interfaceId);
+  }
 }

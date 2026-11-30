@@ -89,4 +89,9 @@ contract ERC20CallValidatorUnit is Test {
     assertFalse(_allows(''));
     assertFalse(_allows(hex'a9059c'));
   }
+
+  function test_DirtyUpperAddressBitsAreRefusedWithoutReverting() external view {
+    uint256 _dirtyTo = (uint256(1) << 160) | uint256(uint160(_custodian));
+    assertFalse(_allows(abi.encodePacked(IERC20.transfer.selector, _dirtyTo, uint256(1))));
+  }
 }

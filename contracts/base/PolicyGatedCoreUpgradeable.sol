@@ -251,11 +251,12 @@ abstract contract PolicyGatedCoreUpgradeable is
     address _account,
     bool _sending
   ) internal view returns (bool _allowed) {
-    IERC8473Policy _hook = _policy();
     if (_account == address(0)) return true;
-    if (paused() || address(_hook) == address(0)) return false;
+    if (paused()) return false;
+    address _hook = address(_policy());
+    if (_hook == address(0)) return false;
     bytes32 _reason = _ask(
-      address(_hook),
+      _hook,
       _sending
         ? abi.encodeCall(IERC8473Policy.checkSend, (address(this), _account))
         : abi.encodeCall(IERC8473Policy.checkReceive, (address(this), _account))

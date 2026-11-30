@@ -46,6 +46,39 @@ contract OrderSettlementFeeToken is ERC20 {
   }
 }
 
+/// @notice A token that moves what it is asked to and then answers with whatever word it was told to
+contract OrderSettlementAnsweringToken is ERC20 {
+  uint256 public answer = 1;
+
+  constructor() ERC20('Answering', 'ANS') {}
+
+  function mint(
+    address _to,
+    uint256 _amount
+  ) external {
+    _mint(_to, _amount);
+  }
+
+  function setAnswer(
+    uint256 _word
+  ) external {
+    answer = _word;
+  }
+
+  function transferFrom(
+    address _from,
+    address _to,
+    uint256 _value
+  ) public override returns (bool) {
+    super.transferFrom(_from, _to, _value);
+    uint256 _word = answer;
+    assembly {
+      mstore(0x00, _word)
+      return(0x00, 0x20)
+    }
+  }
+}
+
 /// @notice A token that calls back into the executor while it is being moved
 contract OrderSettlementReenteringToken is ERC20 {
   IOrderSettlement public immutable VENUE;
@@ -414,6 +447,22 @@ contract OrderSettlement_Cancel is OrderSettlementTest {
     _expectRefused(_fill(_second, _buy(40), _UNIT, _PRICE), IOrderSettlement.Refusal.CANCELLED, false);
   }
 
+  /// @dev Nonces that share a storage word are one bit each: cancelling one leaves the others as they were
+  function test_CancellingANonceKeepsTheOthersOfItsWord() external {
+    bytes32 _low = bytes32(uint256(0x700));
+    bytes32 _next = bytes32(uint256(0x701));
+    bytes32 _high = bytes32(uint256(0x7ff));
+    vm.startPrank(_seller);
+    _venue.cancelOrder(_low);
+    _venue.cancelOrder(_high);
+    vm.stopPrank();
+    assertTrue(_venue.nonceCancelled(_seller, _low));
+    assertTrue(_venue.nonceCancelled(_seller, _high));
+    assertFalse(_venue.nonceCancelled(_seller, _next));
+    assertFalse(_venue.nonceCancelled(_seller, bytes32(uint256(0x800))));
+    assertFalse(_venue.nonceCancelled(_investor, _low));
+  }
+
   function test_CancellingWorksWhilePaused() external {
     vm.prank(_guardian);
     _venue.pause();
@@ -557,6 +606,38 @@ contract OrderSettlement_Tokens is OrderSettlementTest {
     assertEq(_security.balanceOf(_investor), 0, 'the first leg is undone');
   }
 
+  /// @dev Only the word one is a yes. A token that answers false, or any other word, has not said the transfer was
+  ///      made, also when it moved the amount
+  function test_ATokenThatAnswersAnythingButTrueIsRefusedWithItsAnswer() external {
+    OrderSettlementAnsweringToken _answering = new OrderSettlementAnsweringToken();
+    _answering.mint(_investor, 1000);
+    vm.prank(_investor);
+    _answering.approve(address(_venue), 1000);
+    IOrderSettlement.Order memory _s = _sell(1);
+    (_s.takeToken, _s.takeAmount) = (address(_answering), 100);
+    IOrderSettlement.Order memory _b = _buy(1);
+    (_b.giveToken, _b.giveAmount) = (address(_answering), 100);
+    IOrderSettlement.Fill[] memory _fills = _one(_fill(_s, _b, _UNIT, 100));
+
+    uint256[3] memory _answers = [uint256(0), 2, type(uint256).max];
+    for (uint256 _i; _i < _answers.length; ++_i) {
+      _answering.setAnswer(_answers[_i]);
+      vm.expectRevert(
+        abi.encodeWithSelector(
+          IOrderSettlement.OrderSettlement_TransferFailed.selector, 0, true, abi.encode(_answers[_i])
+        )
+      );
+      vm.prank(_relayer);
+      _venue.settle(_fills);
+    }
+    assertEq(_answering.balanceOf(_seller), 0);
+
+    _answering.setAnswer(1);
+    vm.prank(_relayer);
+    _venue.settle(_fills);
+    assertEq(_answering.balanceOf(_seller), 100);
+  }
+
   /// @dev A token that keeps part of a transfer cannot settle here: the maker would get less than its limit
   function test_ATokenThatKeepsAFeeIsRefused() external {
     OrderSettlementFeeToken _fee = new OrderSettlementFeeToken();
@@ -693,6 +774,35 @@ contract OrderSettlement_Batch is OrderSettlementTest {
     vm.expectRevert(_refused(2, IOrderSettlement.Refusal.OVERFILLED, false));
     vm.prank(_relayer);
     _venue.settle(_fills);
+    assertEq(_venue.filled(_venue.orderHash(_s)), 0);
+    assertEq(_security.balanceOf(_investor), 0);
+  }
+
+  /// @dev Every fill is verified on its own signature, also when the fill before it used the same order
+  function test_ARepeatedOrderNeedsItsSignatureInEveryFillAndCanFillAgrees() external {
+    IOrderSettlement.Order memory _s = _sell(10);
+    IOrderSettlement.Order memory _b = _buy(10);
+    IOrderSettlement.Fill[] memory _fills = new IOrderSettlement.Fill[](2);
+    _fills[0] = _fill(_s, _b, 4 * _UNIT, 4 * _PRICE);
+    _fills[1] = _fill(_s, _b, 6 * _UNIT, 6 * _PRICE);
+
+    _fills[1].firstSig = hex'deadbeef';
+    (IOrderSettlement.Refusal _seen, bool _second,) = _venue.canFill(_fills[1]);
+    assertEq(uint256(_seen), uint256(IOrderSettlement.Refusal.BAD_SIGNATURE), 'canFill, first order');
+    assertFalse(_second);
+    vm.expectRevert(_refused(1, IOrderSettlement.Refusal.BAD_SIGNATURE, false));
+    vm.prank(_relayer);
+    _venue.settle(_fills);
+
+    _fills[1] = _fill(_s, _b, 6 * _UNIT, 6 * _PRICE);
+    _fills[1].secondSig = '';
+    (_seen, _second,) = _venue.canFill(_fills[1]);
+    assertEq(uint256(_seen), uint256(IOrderSettlement.Refusal.BAD_SIGNATURE), 'canFill, second order');
+    assertTrue(_second);
+    vm.expectRevert(_refused(1, IOrderSettlement.Refusal.BAD_SIGNATURE, true));
+    vm.prank(_relayer);
+    _venue.settle(_fills);
+
     assertEq(_venue.filled(_venue.orderHash(_s)), 0);
     assertEq(_security.balanceOf(_investor), 0);
   }

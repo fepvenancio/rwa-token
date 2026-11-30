@@ -111,6 +111,13 @@ contract GuardedAccount_Construction is GuardedAccountTest {
     assertEq(_ids[0], _RISK);
   }
 
+  function test_WhenSharedRiskMatchesOwnRisk_ItNamesItOnce() external {
+    GuardedAccount _dup = new GuardedAccount(address(_portfolio), _RISK, _RISK);
+    bytes32[] memory _ids = _dup.riskIds();
+    assertEq(_ids.length, 1);
+    assertEq(_ids[0], _RISK);
+  }
+
   function test_WithNoPortfolio_ItReverts() external {
     vm.expectRevert(IGuardedAccount.GuardedAccount_ZeroAddress.selector);
     new GuardedAccount(address(0), _RISK, bytes32(0));

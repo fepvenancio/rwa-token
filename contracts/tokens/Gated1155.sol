@@ -274,10 +274,14 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
     uint256[] memory _ids,
     uint256[] memory _values
   ) internal override(ERC1155Upgradeable, ERC1155SupplyUpgradeable) {
-    if (_ids.length != _values.length) revert ERC1155InvalidArrayLength(_ids.length, _values.length);
+    uint256 _length = _ids.length;
+    if (_length != _values.length) revert ERC1155InvalidArrayLength(_length, _values.length);
     IERC8473Policy.TransferKind _kind = _inferKind(_from, _to);
-    for (uint256 _i = 0; _i < _ids.length; ++_i) {
+    for (uint256 _i; _i < _length;) {
       _move(_from, _to, _ids[_i], _values[_i], _kind);
+      unchecked {
+        ++_i;
+      }
     }
   }
 
@@ -299,24 +303,26 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
     uint256 _amount,
     IERC8473Policy.TransferKind _kind
   ) private nonReentrant {
-    IERC8473Policy.TransferContext memory _ctx = _context(_from, _to, _tokenId, _amount, _msgSender(), _kind);
+    if (_kind != IERC8473Policy.TransferKind.FORCED && paused()) revert ERC8473PolicyRejected(Reasons.PAUSED);
+
+    uint256 _fromBalance = _from == address(0) ? 0 : balanceOf(_from, _tokenId);
+    if (_from != address(0) && _amount != 0) {
+      if (_amount > _fromBalance) revert ERC1155InsufficientBalance(_from, _fromBalance, _amount, _tokenId);
+      if (_kind != IERC8473Policy.TransferKind.FORCED) {
+        uint256 _frozen = _getGated1155Storage().frozen[_from][_tokenId];
+        uint256 _unfrozen = _fromBalance > _frozen ? _fromBalance - _frozen : 0;
+        if (_amount > _unfrozen) revert ERC7943InsufficientUnfrozenBalance(_from, _tokenId, _amount, _unfrozen);
+      }
+    }
 
     // Read once: the hook that approves the movement is the hook that sees `afterTransfer`.
     IERC8473Policy _hook = _policy();
-    bytes32 _reason = _check(_ctx, _hook, true);
-    if (_reason != Reasons.TRANSFER_OK) {
-      // The token's own balance checks revert with the standard's error for an amount within the balance, which a frozen
-      // amount keeps from moving, and with ERC-1155's for an amount above it; every policy decision keeps the typed
-      // rejection that carries its reason, even one that borrows the code without a shortfall behind it.
-      // Compares a reason code with a constant, not a balance.
-      // slither-disable-next-line incorrect-equality
-      if (_reason == Reasons.INSUFFICIENT_UNFROZEN && _from != address(0) && _availableToMove(_ctx) < _amount) {
-        uint256 _balance = balanceOf(_from, _tokenId);
-        if (_amount > _balance) revert ERC1155InsufficientBalance(_from, _balance, _amount, _tokenId);
-        revert ERC7943InsufficientUnfrozenBalance(_from, _tokenId, _amount, _unfrozenBalance(_from, _tokenId));
-      }
-      revert ERC8473PolicyRejected(_reason);
-    }
+    if (address(_hook) == address(0)) revert ERC8473PolicyRejected(Reasons.NO_HOOK);
+
+    IERC8473Policy.TransferContext memory _ctx =
+      _context(_from, _to, _tokenId, _amount, _msgSender(), _kind, _fromBalance);
+    bytes32 _reason = _ask(address(_hook), abi.encodeCall(IERC8473Policy.checkTransfer, (_ctx)));
+    if (_reason != Reasons.TRANSFER_OK) revert ERC8473PolicyRejected(_reason);
 
     uint256[] memory _ids = new uint256[](1);
     uint256[] memory _values = new uint256[](1);
@@ -363,7 +369,7 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
    * @param _to The receiver, or address(0) for a burn
    * @param _tokenId The token id
    * @param _amount The amount
-   * @param _balanceCounts False to leave a shortfall that is only the balance's to ERC-1155 (see `_check`)
+   * @param _balanceCounts False to leave a shortfall that is only the balance's to ERC-1155 (ERC-7943)
    * @return _reason The reason code
    */
   function _canTransfer(
@@ -375,46 +381,33 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
   ) private view returns (bytes32 _reason) {
     // A mint to the zero address cannot happen, so the hook is not asked about one.
     if (_from == address(0) && _to == address(0)) return Reasons.ZERO_RECEIVER;
-    _reason = _check(_context(_from, _to, _tokenId, _amount, _from, _inferKind(_from, _to)), _policy(), _balanceCounts);
-  }
+    if (paused()) return Reasons.PAUSED;
 
-  /**
-   * @notice Mechanical checks then the hook decision, shared by `_move` and the pre-flights
-   * @dev The amount must fit in the unfrozen balance of the id, which is zero when the frozen amount is the larger
-   *      (ERC-7943). A FORCED movement may take frozen tokens, since `_releaseFrozen` lowers the frozen amount by the
-   *      part that comes out of it, but never more than the balance. With `_balanceCounts` false a shortfall counts
-   *      only while a frozen amount is in the way: ERC-7943 leaves a plain balance shortfall to the base standard. The
-   *      policy is asked through `_ask`: one that cannot be asked is `CHECK_UNAVAILABLE`
-   * @param _ctx The movement context
-   * @param _hook The hook to consult, read once by the caller
-   * @param _balanceCounts Whether a balance shortfall with no frozen amount in the way counts as a failure
-   * @return _reason The reason code
-   */
-  function _check(
-    IERC8473Policy.TransferContext memory _ctx,
-    IERC8473Policy _hook,
-    bool _balanceCounts
-  ) private view returns (bytes32 _reason) {
-    if (paused() && _ctx.kind != IERC8473Policy.TransferKind.FORCED) return Reasons.PAUSED;
-
-    if (_ctx.from != address(0) && _availableToMove(_ctx) < _ctx.amount) {
-      if (_balanceCounts || _getGated1155Storage().frozen[_ctx.from][_ctx.tokenId] > 0) {
+    uint256 _fromBalance = _from == address(0) ? 0 : balanceOf(_from, _tokenId);
+    if (_from != address(0) && _amount != 0) {
+      uint256 _frozen = _getGated1155Storage().frozen[_from][_tokenId];
+      uint256 _unfrozen = _fromBalance > _frozen ? _fromBalance - _frozen : 0;
+      if (_unfrozen < _amount && (_balanceCounts || _frozen != 0)) {
         return Reasons.INSUFFICIENT_UNFROZEN;
       }
     }
 
-    if (address(_hook) == address(0)) return Reasons.NO_HOOK;
-    _reason = _ask(address(_hook), abi.encodeCall(IERC8473Policy.checkTransfer, (_ctx)));
+    address _hook = address(_policy());
+    if (_hook == address(0)) return Reasons.NO_HOOK;
+    IERC8473Policy.TransferKind _kind = _inferKind(_from, _to);
+    IERC8473Policy.TransferContext memory _ctx = _context(_from, _to, _tokenId, _amount, _from, _kind, _fromBalance);
+    _reason = _ask(_hook, abi.encodeCall(IERC8473Policy.checkTransfer, (_ctx)));
   }
 
   /**
-   * @notice Builds a movement context for one token id
+   * @notice Builds a movement context for one token id, reusing the caller's pre-loaded sender balance
    * @param _from The sender
    * @param _to The receiver
    * @param _tokenId The token id
    * @param _amount The amount
    * @param _operator The account driving the movement
    * @param _kind The movement kind
+   * @param _fromBalance The sender's balance of `_tokenId` before the move (zero when `_from` is the zero address)
    * @return _ctx The context
    */
   function _context(
@@ -423,9 +416,12 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
     uint256 _tokenId,
     uint256 _amount,
     address _operator,
-    IERC8473Policy.TransferKind _kind
+    IERC8473Policy.TransferKind _kind,
+    uint256 _fromBalance
   ) private view returns (IERC8473Policy.TransferContext memory _ctx) {
-    // The balances of this id before the move, so rules never call back into the token. The zero address holds nothing.
+    // The balances of this id before the move, so rules never call back into the token. Zero for the zero address,
+    // which holds nothing.
+    uint256 _toBalance = _to == address(0) ? 0 : balanceOf(_to, _tokenId);
     _ctx = IERC8473Policy.TransferContext({
       token: address(this),
       from: _from,
@@ -434,38 +430,8 @@ contract Gated1155 is ERC1155SupplyUpgradeable, ERC1155URIStorageUpgradeable, Po
       amount: _amount,
       operator: _operator,
       kind: _kind,
-      data: abi.encode(balanceOf(_from, _tokenId), balanceOf(_to, _tokenId))
+      data: abi.encode(_fromBalance, _toBalance)
     });
-  }
-
-  /**
-   * @notice The amount of the id a movement's sender can move: the whole balance for FORCED, else the unfrozen part
-   * @param _ctx The movement context
-   * @return _available The amount the sender can move
-   */
-  function _availableToMove(
-    IERC8473Policy.TransferContext memory _ctx
-  ) private view returns (uint256 _available) {
-    // FORCED, the token's enforcement authority, may take frozen tokens. Compares movement kinds, not balances.
-    // slither-disable-next-line incorrect-equality
-    _available = _ctx.kind == IERC8473Policy.TransferKind.FORCED
-      ? balanceOf(_ctx.from, _ctx.tokenId)
-      : _unfrozenBalance(_ctx.from, _ctx.tokenId);
-  }
-
-  /**
-   * @notice The part of an account's balance of a token id that is not frozen; zero when the frozen amount is the larger
-   * @param _account The account
-   * @param _tokenId The token id
-   * @return _unfrozen The unfrozen balance
-   */
-  function _unfrozenBalance(
-    address _account,
-    uint256 _tokenId
-  ) private view returns (uint256 _unfrozen) {
-    uint256 _balance = balanceOf(_account, _tokenId);
-    uint256 _frozen = _getGated1155Storage().frozen[_account][_tokenId];
-    _unfrozen = _balance > _frozen ? _balance - _frozen : 0;
   }
 
   /**

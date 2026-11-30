@@ -65,6 +65,7 @@ contract Gated4626Adapter is ERC4626Adapter {
     (_ok, _answer) = _ask(_portfolio, abi.encodeCall(IPortfolio.priceFresh, ()));
     if (!_ok || _answer == 0) return false;
 
+    // All four are read before any is used: one that cannot be read is no answer, whatever the others say.
     (bool _okLast, uint256 _last) = _ask(_target, abi.encodeCall(IGated4626Vault.lastCounted, ()));
     (bool _okSupply, uint256 _supply) = _ask(_target, abi.encodeCall(IERC20.totalSupply, ()));
     (bool _okOwed, uint256 _owed) = _ask(_target, abi.encodeCall(IGated4626Vault.feesOwed, ()));

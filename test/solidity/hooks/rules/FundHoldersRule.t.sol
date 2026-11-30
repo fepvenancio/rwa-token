@@ -792,6 +792,18 @@ contract FundHoldersRuleUnit_OnInstall is FundHoldersRuleUnitTest {
   function setUp() public override {
     super.setUp();
     _previous = _mockContract('previousPolicy');
+    _registered(false);
+  }
+
+  /// @dev Whether the fund has registered the class: its class number is zero until it has
+  function _registered(
+    bool _isClass
+  ) internal {
+    vm.mockCall(
+      _fund,
+      abi.encodeCall(IFund.admission, (_token, address(0))),
+      abi.encode(_isClass ? _INDEX : 0, 0, false, 0, 5, address(_rule))
+    );
   }
 
   function _supplyIs(
@@ -809,9 +821,41 @@ contract FundHoldersRuleUnit_OnInstall is FundHoldersRuleUnitTest {
     vm.mockCall(_previous, abi.encodeCall(IComplianceHook.rules, (_token)), abi.encode(_list));
   }
 
-  /// @dev Nothing issued: nothing to count
-  function test_WhenTheClassHasNoSupply_ItAccepts() external {
+  /// @dev Nothing issued and never a class of the fund: nobody was ever counted for it
+  function test_WhenTheClassHasNoSupplyAndIsNotRegistered_ItAccepts() external {
     _supplyIs(0);
+    _rule.onInstall(_token, address(0));
+    _previousLists(makeAddr('yetAnotherRule'));
+    _rule.onInstall(_token, _previous);
+  }
+
+  /// @dev A registered class with no supply may have had holders the fund still counts: they left while the class
+  ///      did not list the rule. Its empty supply says nothing, so it needs a list that held the rule like any other
+  function test_WhenARegisteredClassHasNoSupplyAndNoListWithTheRule_ItReverts() external {
+    _supplyIs(0);
+    _registered(true);
+    vm.expectRevert(abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, _token));
+    _rule.onInstall(_token, address(0));
+
+    _previousLists(makeAddr('yetAnotherRule'));
+    vm.expectRevert(abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, _token));
+    _rule.onInstall(_token, _previous);
+  }
+
+  function test_WhenARegisteredClassHasNoSupplyAndThePreviousPolicyListedThisRule_ItAccepts() external {
+    _supplyIs(0);
+    _registered(true);
+    _previousLists(address(_rule));
+    _rule.onInstall(_token, _previous);
+  }
+
+  /// @dev With a supply the class's registration changes nothing: only a list that held the rule will do
+  function test_WhenAnUnregisteredClassHasSupply_ItStillNeedsAListWithTheRule() external {
+    _supplyIs(1);
+    vm.expectRevert(abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, _token));
+    _rule.onInstall(_token, address(0));
+    _registered(true);
+    vm.expectRevert(abi.encodeWithSelector(IFundHoldersRule.FundHoldersRule_CountNotCurrent.selector, _token));
     _rule.onInstall(_token, address(0));
   }
 

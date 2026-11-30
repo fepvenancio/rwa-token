@@ -24,7 +24,8 @@ interface IFundHoldersRule is IComplianceRule {
 
   /**
    * @notice Thrown from `onInstall` when the rule cannot tell that the fund's count saw every movement of the class:
-   *         the class has a supply, and the policy the token consulted until now did not list this rule for it
+   *         the class has a supply or the fund has registered it, and the policy the token consulted until now did
+   *         not list this rule for it
    * @param _token The class
    */
   error FundHoldersRule_CountNotCurrent(address _token);

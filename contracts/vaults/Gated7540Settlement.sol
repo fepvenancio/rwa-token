@@ -192,30 +192,41 @@ contract Gated7540Settlement is Gated7540Common {
 
     // A mapping's key, which Slither reads as a misused constant.
     // slither-disable-start boolean-cst
-    _s.deposits = $.books[_period][true].paid;
-    _s.redemptions = $.books[_period][false].paid;
-    _s.redeemed = Math.min(_s.redemptions, _redeemLimit);
-    _s.supply = totalSupply() + $.unclaimedShares;
-    _s.shares = Math.mulDiv(_s.deposits, _s.supply + _VIRTUAL_SHARES, _nav + 1);
-    _s.assets = Math.mulDiv(_s.redeemed, _nav + 1, _s.supply + _VIRTUAL_SHARES);
+    {
+      Book storage _depBook = $.books[_period][true];
+      Book storage _redBook = $.books[_period][false];
+      _s.deposits = _depBook.paid;
+      _s.redemptions = _redBook.paid;
+      _s.redeemed = Math.min(_s.redemptions, _redeemLimit);
+      uint256 _unclaimed = $.unclaimedShares;
+      _s.supply = totalSupply() + _unclaimed;
+      {
+        uint256 _supplyPlus = _s.supply + _VIRTUAL_SHARES;
+        uint256 _navPlus = _nav + 1;
+        _s.shares = _s.deposits == 0 ? 0 : Math.mulDiv(_s.deposits, _supplyPlus, _navPlus);
+        _s.assets = _s.redeemed == 0 ? 0 : Math.mulDiv(_s.redeemed, _navPlus, _supplyPlus);
+      }
 
-    // The casts refuse a period whose claims could not be booked later, so no controller's claim can ever overflow alone.
-    $.books[_period][true].owed = _s.shares.toUint128();
-    $.books[_period][false].owed = _s.assets.toUint128();
-    if (_s.redeemed != _s.redemptions) {
-      uint128 _carried = (_s.redemptions - _s.redeemed).toUint128();
-      $.books[_period][false].carried = _carried;
-      // At most one period is closed, so the next one is the open one. The shares stay in the escrow and in the supply.
-      $.books[_period + 1][false].paid += _carried;
+      // The casts refuse a period whose claims could not be booked later, so no controller's claim can ever overflow alone.
+      if (_s.shares != 0) {
+        _depBook.owed = _s.shares.toUint128();
+        $.unclaimedShares = _unclaimed + _s.shares;
+      }
+      if (_s.assets != 0) _redBook.owed = _s.assets.toUint128();
+      if (_s.redeemed != _s.redemptions) {
+        uint128 _carried = (_s.redemptions - _s.redeemed).toUint128();
+        _redBook.carried = _carried;
+        // At most one period is closed, so the next one is the open one. The shares stay in the escrow and in the supply.
+        $.books[_period + 1][false].paid += _carried;
+      }
     }
     // slither-disable-end boolean-cst
     $.settledPeriod = _period;
     $.lastNav = _nav.toUint128();
     $.lastSupply = _s.supply.toUint128();
-    $.unclaimedShares += _s.shares;
-    $.pendingDeposits -= _s.deposits;
-    $.pendingRedeemShares -= _s.redeemed;
-    $.claimableCash += _s.assets;
+    if (_s.deposits != 0) $.pendingDeposits -= _s.deposits;
+    if (_s.redeemed != 0) $.pendingRedeemShares -= _s.redeemed;
+    if (_s.assets != 0) $.claimableCash += _s.assets;
     emit IGated7540Vault.PeriodSettled(
       _period, _nav, _s.supply, _s.deposits, _s.shares, _s.redemptions, _s.redeemed, _s.assets, _fee
     );
@@ -249,8 +260,10 @@ contract Gated7540Settlement is Gated7540Common {
     if (_fee != 0) _token.safeTransfer(_feeRecipient, _fee);
 
     uint256 _owed = $.pendingDeposits + $.claimableCash;
-    uint256 _held = _token.balanceOf(address(this));
-    if (_held < _owed) revert IGated7540Vault.Gated7540Vault_BalanceAudit(_held, _owed);
+    if (_owed != 0) {
+      uint256 _held = _token.balanceOf(address(this));
+      if (_held < _owed) revert IGated7540Vault.Gated7540Vault_BalanceAudit(_held, _owed);
+    }
   }
 
   /**

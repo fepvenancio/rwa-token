@@ -91,9 +91,10 @@ contract Gated4626Management is Gated4626Common {
     uint256 _maxRateBps
   ) external {
     Gated4626Storage storage $ = _getGated4626Storage();
-    if (!hasRole(DEFAULT_ADMIN_ROLE, _msgSender())) {
-      if (!hasRole(GUARDIAN_ROLE, _msgSender()) || _maxRateBps > $.maxRateBps) {
-        revert IGated4626Vault.Gated4626Vault_Unauthorized(_msgSender());
+    address _sender = _msgSender();
+    if (!hasRole(DEFAULT_ADMIN_ROLE, _sender)) {
+      if (!hasRole(GUARDIAN_ROLE, _sender) || _maxRateBps > $.maxRateBps) {
+        revert IGated4626Vault.Gated4626Vault_Unauthorized(_sender);
       }
     }
     if (_maxRateBps > _MAX_RATE_BPS) revert IGated4626Vault.Gated4626Vault_RateTooHigh(_maxRateBps);
