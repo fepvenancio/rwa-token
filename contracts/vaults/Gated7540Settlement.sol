@@ -129,8 +129,8 @@ contract Gated7540Settlement is Gated7540Common {
     if (_reason != Reasons.TRANSFER_OK) revert IGated7540Vault.Gated7540Vault_RecipientNotEligible(_reason);
 
     Gated7540Storage storage $ = _getGated7540Storage();
-    Request memory _deposit = _request(_controller, true);
-    Request memory _redeem = _request(_controller, false);
+    (Request memory _deposit,, bool _depositFolded) = _roll(_controller, true);
+    (Request memory _redeem,, bool _redeemFolded) = _roll(_controller, false);
     uint256 _shares = _deposit.owed;
     uint256 _assets = _redeem.owed;
     if (_shares == 0 && _assets == 0 && _deposit.paid == 0 && _redeem.paid == 0) {
@@ -139,14 +139,35 @@ contract Gated7540Settlement is Gated7540Common {
     // Clear every claimable figure: a redemption's shares were burned at settlement, and a deposit's assets already
     // went to the cash account then, so only `_assets` (held here) and `_shares` (not yet minted) remain.
     _deposit.paid = _deposit.owed = _redeem.paid = _redeem.owed = 0;
-    _store(_controller, true, _deposit);
-    _store(_controller, false, _redeem);
+    _store(_controller, true, _deposit, _depositFolded);
+    _store(_controller, false, _redeem, _redeemFolded);
     // The mint raises `totalSupply()`, so these shares would otherwise count twice in the next price.
     $.unclaimedShares -= _shares;
     $.claimableCash -= _assets;
     emit IGated7540Vault.ClaimableRecovered(_controller, _to, _assets, _shares, _msgSender());
     if (_shares != 0) _mintAs(_to, _shares, IERC8473Policy.TransferKind.FORCED);
     if (_assets != 0) $.asset.safeTransfer(_to, _assets);
+  }
+
+  /**
+   * @notice Recovers a controller's pending deposit, as `IGated7540Vault.recoverDepositRequest` specifies
+   * @param _controller The controller
+   * @param _to The verified recovery account
+   */
+  function recoverDepositRequest(
+    address _controller,
+    address _to
+  ) external {
+    if (_to == address(0)) revert IGated7540Vault.Gated7540Vault_ZeroAddress();
+    uint256 _assets = _takePending(_controller, true);
+    // The recipient must pass the policy as the receiver of an enforcement move, even for the asset leg, which is not
+    // hooked.
+    bytes32 _reason = _enforcementProbe(_to);
+    if (_reason != Reasons.TRANSFER_OK) revert IGated7540Vault.Gated7540Vault_RecipientNotEligible(_reason);
+    Gated7540Storage storage $ = _getGated7540Storage();
+    $.pendingDeposits -= _assets;
+    emit IGated7540Vault.DepositRequestRecovered(_controller, _to, _assets, _msgSender());
+    $.asset.safeTransfer(_to, _assets);
   }
 
   /**
@@ -267,24 +288,37 @@ contract Gated7540Settlement is Gated7540Common {
   }
 
   /**
-   * @notice Takes a controller's whole pending request off its period. The agent may while the period is open, and only
-   *         the settler once it has closed, so a request cannot leave a period that is being priced
+   * @notice Takes one part of a controller's pending request off its period. The closed period's part is the settler's
+   *         and the open period's the agent's, so a request cannot leave a period that is being priced
+   * @dev With a part in each period, a caller with `SETTLER_ROLE` takes the closed one first and any other caller the
+   *      open one; with only a closed part, the caller needs `SETTLER_ROLE`
    * @param _controller The controller
    * @param _isDeposit True on the deposit side
-   * @return _pending What was pending
+   * @return _pending What was pending in the part taken
    */
   function _takePending(
     address _controller,
     bool _isDeposit
   ) private returns (uint256 _pending) {
     Gated7540Storage storage $ = _getGated7540Storage();
-    Request memory _r = _request(_controller, _isDeposit);
-    _pending = _r.pending;
-    if (_pending == 0) revert IGated7540Vault.Gated7540Vault_NothingPending();
-    _checkRole(_r.period == $.openPeriod ? AGENT_ROLE : _SETTLER_ROLE);
-    $.books[_r.period][_isDeposit].paid -= _r.pending;
-    _r.pending = 0;
-    _r.period = 0;
-    _store(_controller, _isDeposit, _r);
+    (Request memory _r, uint128 _later, bool _folded) = _roll(_controller, _isDeposit);
+    uint64 _open = $.openPeriod;
+    bool _closed = _r.period != 0 && _r.period != _open;
+    if (_closed && _later != 0 && !hasRole(_SETTLER_ROLE, _msgSender())) {
+      // The open period's part is the second request; the main one stays in the closed period.
+      _pending = _later;
+      _checkRole(AGENT_ROLE);
+      $.books[_open][_isDeposit].paid -= _later;
+      _store(_controller, _isDeposit, _r, false);
+      delete $.next[_controller][_isDeposit];
+    } else {
+      _pending = _r.pending;
+      if (_pending == 0) revert IGated7540Vault.Gated7540Vault_NothingPending();
+      _checkRole(_closed ? _SETTLER_ROLE : AGENT_ROLE);
+      $.books[_r.period][_isDeposit].paid -= _r.pending;
+      _r.pending = 0;
+      _r.period = 0;
+      _store(_controller, _isDeposit, _r, _folded);
+    }
   }
 }

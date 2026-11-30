@@ -4,6 +4,7 @@ pragma solidity ^0.8.28;
 import {Reasons} from 'interfaces/Errors.sol';
 
 import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
+import {IERC7943Fungible} from 'interfaces/IERC7943Fungible.sol';
 import {IERC8473Policy} from 'interfaces/IERC8473Policy.sol';
 import {IEncumbranceRule} from 'interfaces/IEncumbranceRule.sol';
 import {ILienAgent} from 'interfaces/ILienAgent.sol';
@@ -31,6 +32,14 @@ abstract contract EncumbranceRuleUnitTest is Helpers {
     _rule = new EncumbranceRule();
     _pledged(_from, _PLEDGED);
     _pledged(_to, 0);
+    _frozen(_from, 0);
+  }
+
+  function _frozen(
+    address _holder,
+    uint256 _amount
+  ) internal {
+    vm.mockCall(_token, abi.encodeCall(IERC7943Fungible.getFrozenTokens, (_holder)), abi.encode(_amount));
   }
 
   function _pledged(
@@ -192,16 +201,45 @@ contract EncumbranceRuleUnit_Check is EncumbranceRuleUnitTest {
     assertEq(_rule.check(_context), Reasons.TRANSFER_OK);
   }
 
+  /// @dev For every kind but FORCED the frozen amount adds to the pledged total, so the two never overlap
+  function test_AFrozenAmountAddsToThePledgedTotal() external {
+    _frozen(_from, 100);
+    assertEq(_transfer(_BALANCE - _PLEDGED - 100), Reasons.TRANSFER_OK);
+    assertEq(_transfer(_BALANCE - _PLEDGED - 100 + 1), Reasons.ENCUMBERED);
+    // An enforcement move keeps the bound of the pledged total alone.
+    assertEq(
+      _rule.check(_ctx(IERC8473Policy.TransferKind.FORCED, _from, _to, _BALANCE - _PLEDGED, _BALANCE)),
+      Reasons.TRANSFER_OK
+    );
+  }
+
+  function test_AFrozenAmountAsLargeAsCanBeIsRefusedAndNothingReverts() external {
+    _frozen(_from, type(uint256).max);
+    assertEq(_transfer(0), Reasons.ENCUMBERED);
+    assertEq(_transfer(1), Reasons.ENCUMBERED);
+  }
+
+  function test_AHolderWithNoLienIsNotAskedForItsFrozenAmount() external {
+    _pledged(_from, 0);
+    vm.expectCall(_token, abi.encodeWithSelector(IERC7943Fungible.getFrozenTokens.selector), 0);
+    assertEq(_transfer(_BALANCE), Reasons.TRANSFER_OK);
+  }
+
   function testFuzz_TheSenderKeepsAtLeastWhatItPledged(
     uint8 _kindSeed,
     uint256 _balance,
     uint256 _pledgedAmount,
-    uint256 _amount
+    uint256 _amount,
+    uint256 _frozenAmount
   ) external {
     IERC8473Policy.TransferKind _kind = _kindAt(_kindSeed);
     if (_kind == IERC8473Policy.TransferKind.MINT) _kind = IERC8473Policy.TransferKind.TRANSFER;
     _pledged(_from, _pledgedAmount);
-    bool _passes = _pledgedAmount == 0 || (_amount <= _balance && _balance - _amount >= _pledgedAmount);
+    _frozen(_from, _frozenAmount);
+    uint256 _counted = _kind == IERC8473Policy.TransferKind.FORCED ? 0 : _frozenAmount;
+    bool _over = _counted > type(uint256).max - _pledgedAmount;
+    bool _passes =
+      _pledgedAmount == 0 || (!_over && _amount <= _balance && _balance - _amount >= _pledgedAmount + _counted);
     assertEq(
       _rule.check(_ctx(_kind, _from, _to, _amount, _balance)), _passes ? Reasons.TRANSFER_OK : Reasons.ENCUMBERED
     );

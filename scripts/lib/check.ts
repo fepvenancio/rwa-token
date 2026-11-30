@@ -4,11 +4,14 @@
 import assert from "node:assert/strict";
 
 import hre from "hardhat";
-import { hashTypedData, isAddressEqual, pad, parseAbi, toFunctionSelector, zeroAddress, zeroHash, type Abi, type Address, type Hex } from "viem";
+import { hashTypedData, isAddressEqual, keccak256, pad, parseAbi, toFunctionSelector, toHex, zeroAddress, zeroHash, type Abi, type Address, type Hex } from "viem";
 
 import { ROLES } from "../../ignition/modules/roles.js";
 import { DEFAULT_POLICY } from "../../ignition/profiles.js";
 import type { ProfileStack } from "../../test/nodejs/fixtures.js";
+
+const RULE_ID_ABI = parseAbi(["function ruleId() view returns (bytes32)"]);
+const ruleIdOf = (name: string): Hex => keccak256(toHex(`${name}.v1`));
 
 type HandedOverKeys = "legos" | "parameters" | "profile" | "publicClient" | "timelock" | "recoveryTimelock" | "registry" | "hook" | "proxyDeployer" | "credentials" | "funds" | "executor" | "dvpExecutor" | "orderSettlement" | "signedEntry" | "signedExit" | "lienVault" | "rules" | "deployed";
 /**
@@ -371,6 +374,14 @@ export async function handoverFailures(s: Stack): Promise<string[]> {
       assert.ok(isAddressEqual(await contract.read.policy(), s.hook.address), `token ${contract.address} runs another hook`);
       const expected = product.rules.map((name) => (name === "fundHoldersRule" ? s.funds[product.fund!].rule.address : s.rules[name]!.address));
       const actual = await s.hook.read.rules([contract.address]);
+      // Read from the list the token runs, whatever its profile says. Beside a minimum position a pledgor can leave one
+      // free unit so that no seizure passes; beside the rule that refuses plain transfers no seizure passes at all.
+      const ids = await Promise.all(actual.map((rule) => s.publicClient.readContract({ address: rule, abi: RULE_ID_ABI, functionName: "ruleId" })));
+      if (ids.includes(ruleIdOf("EncumbranceRule"))) {
+        for (const other of ["MinPositionRule", "ExecutedOnlyRule"]) {
+          assert.ok(!ids.includes(ruleIdOf(other)), `token ${contract.address} lists EncumbranceRule beside ${other}; a lien on it uses the LienVault`);
+        }
+      }
       assert.equal(actual.length, expected.length, `token ${contract.address} rule count`);
       actual.forEach((rule, i) => assert.ok(isAddressEqual(rule, expected[i]), `token ${contract.address} rule ${i}`));
     }

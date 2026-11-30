@@ -161,14 +161,14 @@ contract InterfaceFreezeTest is Test {
     // Re-pinned 2026-10-31 on owner instruction: dealing periods replace per-investor fulfilment.
     // Re-pinned 2026-11-02 on owner instruction: `SETTLEMENT_LOGIC` added (was 0xc6a5eee9), then the redemption gate:
     // `settlePeriod` takes a limit and `periodBook` added (was 0xa17876dd)
-    assertEq(type(IGated7540Vault).interfaceId, bytes4(0xa61d9790), 'IGated7540Vault');
+    assertEq(type(IGated7540Vault).interfaceId, bytes4(0x2461851f), 'IGated7540Vault');
     // Re-pinned 2026-11-02 on owner instruction: the redemption gate, which adds a field to the struct `hashOf` takes
     // (was 0x6d2f4b62)
     assertEq(type(ILienVault).interfaceId, bytes4(0xc6d42512), 'ILienVault');
     // Added 2026-11-29 on owner instruction: liens on tokens that stay with their holder
     assertEq(type(ILienAgent).interfaceId, bytes4(0xcfc36324), 'ILienAgent');
     assertEq(type(IEncumbranceRule).interfaceId, bytes4(0x4f86473d), 'IEncumbranceRule');
-    assertEq(type(INavDesk).interfaceId, bytes4(0x17066f0f), 'INavDesk');
+    assertEq(type(INavDesk).interfaceId, bytes4(0x957a7d80), 'INavDesk');
     assertEq(type(IOrderSettlement).interfaceId, bytes4(0xb48f6d63), 'IOrderSettlement');
     assertEq(type(ISignedEntry).interfaceId, bytes4(0x05cc4f78), 'ISignedEntry');
     assertEq(type(ISignedExit).interfaceId, bytes4(0x5ef9720f), 'ISignedExit');
@@ -249,6 +249,10 @@ contract InterfaceFreezeTest is Test {
     );
     // Added in Phase 5b (2026-10-17)
     assertEq(IGated7540Vault.PeriodClosed.selector, 0x5263beccfd97c2947207bf7254d7c0c216431d4b9cea8c9b3371e8187020851b);
+    assertEq(
+      IGated7540Vault.DepositRequestRecovered.selector,
+      0xb9aae2834a57003440777535b3d8bac9011d5a0404f04465d93e70a67b3c58dd
+    );
     assertEq(IGated7540Vault.PeriodSettled.selector, 0x39d3c67674d292704c2851b742b22a1b77d05815087d567f9f88db757d712cf3);
     assertEq(INavDesk.RedemptionGateSet.selector, 0xfc2be19943a0efc953aac14c4c78a12070a9462eedf09cc83e5ef03dc08dd9e1);
     assertEq(

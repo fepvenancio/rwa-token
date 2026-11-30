@@ -73,6 +73,7 @@ Each runs through the vault, as described on the [`Gated7540Vault`](Gated7540Vau
 | `rejectDepositRequest(controller)` | `AGENT_ROLE` while the request's period is open, `SETTLER_ROLE` once it has closed | Returns the whole pending deposit to the controller. Emits `DepositRequestRejected`. |
 | `rejectRedeemRequest(controller)` | The same | Returns the whole pending redemption to the controller as a plain TRANSFER. Emits `RedeemRequestRejected`. |
 | `recoverRedeemRequest(controller, to)` | The same | Moves the whole pending redemption to `to` as FORCED. Emits `RedeemRequestRecovered`. |
+| `recoverDepositRequest(controller, to)` | The same | Pays the pending deposit's assets to `to`, which must pass the enforcement probe. Emits `DepositRequestRecovered`. |
 | `recoverClaimable(controller, to)` | `AGENT_ROLE` | Delivers everything claimable to `to`: shares as a forced mint, assets as a transfer. Emits `ClaimableRecovered`. |
 | `templateId()` | Anyone (read-only), directly on this contract | `keccak256('Gated7540Settlement')`, not the vault's. Through a vault, the same selector answers with the vault's own. |
 

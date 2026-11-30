@@ -533,27 +533,30 @@ contract Gated7540VaultUnit_Periods is Gated7540VaultUnitTest {
     assertEq(_asset.balanceOf(address(_vault)), 200);
   }
 
-  function test_AControllerWaitsWhileAnEarlierRequestIsUnsettled() external {
+  /// @dev A controller with a request in the closed period files another in the open one, so nobody can make it wait
+  function test_AControllerFilesAgainWhileAnEarlierRequestIsUnsettled() external {
     _requestDeposit(_alice, 100);
     vm.prank(_settler);
     _vault.closePeriod();
-    vm.expectRevert(abi.encodeWithSelector(IGated7540Vault.Gated7540Vault_EarlierRequestUnsettled.selector, 1));
     _requestDeposit(_alice, 50);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 150);
 
     vm.prank(_settler);
     _vault.settlePeriod(0, 0, _cash, address(0), type(uint256).max);
-    _requestDeposit(_alice, 50);
     assertEq(_vault.pendingDepositRequest(0, _alice), 50);
     assertEq(_vault.claimableDepositRequest(0, _alice), 100);
+    _settleAtPar();
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+    assertEq(_vault.claimableDepositRequest(0, _alice), 150);
   }
 
-  function test_TheRedeemSideWaitsToo() external {
+  function test_TheRedeemSideFilesAgainToo() external {
     _holdShares(_alice, 100);
     _requestRedeem(_alice, 10);
     vm.prank(_settler);
     _vault.closePeriod();
-    vm.expectRevert(abi.encodeWithSelector(IGated7540Vault.Gated7540Vault_EarlierRequestUnsettled.selector, 2));
     _requestRedeem(_alice, 10);
+    assertEq(_vault.pendingRedeemRequest(0, _alice), 20);
   }
 
   function test_TwoRequestsInTheOpenPeriodAdd() external {
@@ -2110,48 +2113,15 @@ contract Gated7540Handler is Test {
     _all = _actors;
   }
 
-  /// @dev Whether a request on this side would wait for an earlier period to settle
-  function _waits(
-    address _controller,
-    bool _isDeposit
-  ) internal view returns (bool _waiting) {
-    (uint64 _open, uint64 _settled,) = _vault.dealingState();
-    uint256 _pending =
-      _isDeposit ? _vault.pendingDepositRequest(0, _controller) : _vault.pendingRedeemRequest(0, _controller);
-    _waiting = _pending != 0 && _open != _settled + 1 && _opensEarlier(_controller, _isDeposit, _open);
-  }
-
-  /// @dev Whether the pending request sits in the closed period, from the state the views can show
-  function _opensEarlier(
-    address _controller,
-    bool _isDeposit,
-    uint64 _open
-  ) internal view returns (bool _earlier) {
-    _earlier = _joinedIn[_controller][_isDeposit] != _open;
-  }
-
-  /// @notice The period each controller's pending request joined, on each side
-  mapping(address _controller => mapping(bool _isDeposit => uint64 _period)) internal _joinedIn;
-
-  function _noteJoin(
-    address _controller,
-    bool _isDeposit
-  ) internal {
-    (uint64 _open,,) = _vault.dealingState();
-    _joinedIn[_controller][_isDeposit] = _open;
-  }
-
   function requestDeposit(
     uint256 _seed,
     uint256 _assets
   ) external {
     address _actor = _actors[_seed % 3];
-    if (_waits(_actor, true)) return;
     _assets = bound(_assets, 1, 1e15);
     _asset.mint(_actor, _assets);
     vm.prank(_actor);
     _vault.requestDeposit(_assets, _actor, _actor);
-    _noteJoin(_actor, true);
     ++executed['requestDeposit'];
   }
 
@@ -2162,12 +2132,10 @@ contract Gated7540Handler is Test {
   ) external {
     address _owner = _actors[_seed % 3];
     address _controller = _actors[(_seed + 1) % 3];
-    if (_waits(_controller, true)) return;
     _assets = bound(_assets, 1, 1e15);
     _asset.mint(_owner, _assets);
     vm.prank(_owner);
     _vault.requestDeposit(_assets, _controller, _owner);
-    _noteJoin(_controller, true);
     ++executed['requestDepositFor'];
   }
 
@@ -2179,10 +2147,8 @@ contract Gated7540Handler is Test {
     (address _owner, uint256 _max) = _firstWith(_seed, Need.Shares);
     if (_max == 0) return;
     address _controller = _owner == _actors[0] ? _actors[1] : _actors[0];
-    if (_waits(_controller, false)) return;
     vm.prank(_owner);
     _vault.requestRedeem(bound(_shares, 1, _max), _controller, _owner);
-    _noteJoin(_controller, false);
     ++executed['requestRedeemFor'];
   }
 
@@ -2191,10 +2157,9 @@ contract Gated7540Handler is Test {
     uint256 _shares
   ) external {
     (address _actor, uint256 _max) = _firstWith(_seed, Need.Shares);
-    if (_max == 0 || _waits(_actor, false)) return;
+    if (_max == 0) return;
     vm.prank(_actor);
     _vault.requestRedeem(bound(_shares, 1, _max), _actor, _actor);
-    _noteJoin(_actor, false);
     ++executed['requestRedeem'];
   }
 
@@ -2294,9 +2259,7 @@ contract Gated7540Handler is Test {
   ) external {
     (address _actor, uint256 _max) = _firstWith(_seed, Need.PendingDeposit);
     if (_max == 0 || _skips(_seed)) return;
-    vm.prank(_rejecter(_actor, true));
-    _vault.rejectDepositRequest(_actor);
-    ++executed['rejectDeposit'];
+    if (_takeBack(abi.encodeCall(Gated7540Vault.rejectDepositRequest, (_actor)), _seed)) ++executed['rejectDeposit'];
   }
 
   function rejectRedeem(
@@ -2304,9 +2267,7 @@ contract Gated7540Handler is Test {
   ) external {
     (address _actor, uint256 _max) = _firstWith(_seed, Need.PendingRedeem);
     if (_max == 0 || _skips(_seed)) return;
-    vm.prank(_rejecter(_actor, false));
-    _vault.rejectRedeemRequest(_actor);
-    ++executed['rejectRedeem'];
+    if (_takeBack(abi.encodeCall(Gated7540Vault.rejectRedeemRequest, (_actor)), _seed)) ++executed['rejectRedeem'];
   }
 
   function recoverRedeem(
@@ -2314,9 +2275,30 @@ contract Gated7540Handler is Test {
   ) external {
     (address _actor, uint256 _max) = _firstWith(_seed, Need.PendingRedeem);
     if (_max == 0 || _skips(_seed)) return;
-    vm.prank(_rejecter(_actor, false));
-    _vault.recoverRedeemRequest(_actor, _actors[(_seed + 1) % 3]);
-    ++executed['recoverRedeem'];
+    bytes memory _call = abi.encodeCall(Gated7540Vault.recoverRedeemRequest, (_actor, _actors[(_seed + 1) % 3]));
+    if (_takeBack(_call, _seed)) ++executed['recoverRedeem'];
+  }
+
+  function recoverDeposit(
+    uint256 _seed
+  ) external {
+    (address _actor, uint256 _max) = _firstWith(_seed, Need.PendingDeposit);
+    if (_max == 0 || _skips(_seed)) return;
+    bytes memory _call = abi.encodeCall(Gated7540Vault.recoverDepositRequest, (_actor, _actors[(_seed + 1) % 3]));
+    if (_takeBack(_call, _seed)) ++executed['recoverDeposit'];
+  }
+
+  /// @dev A controller may have a part in the closed period, the settler's, and one in the open period, the agent's:
+  ///      the seed picks which role asks first, and the other asks if the first is refused
+  function _takeBack(
+    bytes memory _call,
+    uint256 _seed
+  ) internal returns (bool _taken) {
+    address[2] memory _order = (_seed / 4) % 2 == 0 ? [address(this), _settler] : [_settler, address(this)];
+    for (uint256 _i; _i < 2 && !_taken; ++_i) {
+      vm.prank(_order[_i]);
+      (_taken,) = address(_vault).call(_call);
+    }
   }
 
   function recoverClaimable(
@@ -2330,15 +2312,6 @@ contract Gated7540Handler is Test {
     }
     _vault.recoverClaimable(_actor, _actors[(_seed + 1) % 3]);
     ++executed['recoverClaimable'];
-  }
-
-  /// @dev This handler is the agent; the settler rejects once the request's period has closed
-  function _rejecter(
-    address _controller,
-    bool _isDeposit
-  ) internal view returns (address _who) {
-    (uint64 _open,,) = _vault.dealingState();
-    _who = _joinedIn[_controller][_isDeposit] == _open ? address(this) : _settler;
   }
 
   /// @dev The first actor, scanning from `_seed`, with a non-zero amount of `_need`; (seed actor, 0) if none has any
@@ -2378,6 +2351,27 @@ contract Gated7540VaultInvariantTest is Gated7540VaultUnitTest {
     vm.prank(_admin);
     _vault.grantRole(_agentRole, address(_handler));
     targetContract(address(_handler));
+  }
+
+  /// @dev What the controllers have pending, both parts of each, is what the open and the closed period's books hold:
+  ///      exactly on the deposit side, and at least on the redemption side, where a carried part rounds down
+  function invariant_PendingRequestsAreWhatTheBooksHold() external view {
+    address[3] memory _all = _handler.actors();
+    (uint256 _deposits, uint256 _redemptions) = (0, 0);
+    for (uint256 _i; _i < 3; ++_i) {
+      _deposits += _vault.pendingDepositRequest(0, _all[_i]);
+      _redemptions += _vault.pendingRedeemRequest(0, _all[_i]);
+    }
+    (uint64 _open, uint64 _settled,) = _vault.dealingState();
+    (uint256 _openDeposits,,) = _vault.periodBook(_open, true);
+    (uint256 _openRedemptions,,) = _vault.periodBook(_open, false);
+    (uint256 _closedDeposits, uint256 _closedRedemptions) = (0, 0);
+    if (_open != _settled + 1) {
+      (_closedDeposits,,) = _vault.periodBook(_open - 1, true);
+      (_closedRedemptions,,) = _vault.periodBook(_open - 1, false);
+    }
+    assertEq(_deposits, _openDeposits + _closedDeposits);
+    assertLe(_redemptions, _openRedemptions + _closedRedemptions);
   }
 
   /// @dev The vault always holds pending deposits plus claimable redemption cash, whichever amounts have rolled, and a
@@ -2797,5 +2791,213 @@ contract Gated7540VaultUnit_Template is Gated7540VaultUnitTest {
     vm.prank(_admin);
     _vault.upgradeToAndCall(_impl, '');
     assertEq(_vault.templateId(), keccak256('Gated7540Vault'));
+  }
+}
+
+/// @notice A controller's request in the closed period and another in the open one (the review's M-3): each settles in
+///         its own period, both settle in one walk, a carried part merges with the second, and each part has one role
+contract Gated7540VaultUnit_SecondRequest is Gated7540VaultUnitTest {
+  function _close() internal {
+    vm.prank(_settler);
+    _vault.closePeriod();
+  }
+
+  function _settleClosed(
+    uint256 _nav,
+    uint256 _redeemLimit
+  ) internal {
+    vm.prank(_settler);
+    _vault.settlePeriod(_nav, 0, _cash, address(0), _redeemLimit);
+  }
+
+  /// @dev A third party's request of one unit, filed for the victim just before the cut-off
+  function test_ADustRequestForAVictimDoesNotStopItFiling() external {
+    vm.prank(_bob);
+    _vault.requestDeposit(1, _alice, _bob);
+    _close();
+    _requestDeposit(_alice, 100);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 101);
+  }
+
+  /// @dev Two periods settled before the controller comes back: both parts settle in one walk, and claim exactly
+  function test_BothPartsSettleInOneWalk() external {
+    _requestDeposit(_alice, 100);
+    _close();
+    _requestDeposit(_alice, 50);
+    _settleClosed(0, type(uint256).max);
+    _settleAtPar();
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+    assertEq(_vault.maxMint(_alice), 150 * _PAR);
+    vm.prank(_alice);
+    _vault.mint(150 * _PAR, _alice, _alice);
+    assertEq(_vault.balanceOf(_alice), 150 * _PAR);
+    assertEq(_vault.maxMint(_alice), 0);
+  }
+
+  /// @dev A part the gate carries into the open period merges with the second request there
+  function test_ACarriedPartMergesWithTheSecond() external {
+    _holdShares(_alice, 200);
+    _requestRedeem(_alice, 100 * _PAR);
+    _close();
+    _requestRedeem(_alice, 50 * _PAR);
+    _settleClosed(_supply() / _PAR, 40 * _PAR);
+    assertEq(_vault.claimableRedeemRequest(0, _alice), 40 * _PAR);
+    assertEq(_vault.pendingRedeemRequest(0, _alice), 110 * _PAR);
+    (uint256 _paid,,) = _vault.periodBook(3, false);
+    assertEq(_paid, 110 * _PAR, 'the book holds the carried part and the second');
+    _settleAtPar();
+    assertEq(_vault.pendingRedeemRequest(0, _alice), 0);
+    assertEq(_vault.claimableRedeemRequest(0, _alice), 150 * _PAR);
+    uint256 _before = _asset.balanceOf(_alice);
+    uint256 _assets = _vault.maxWithdraw(_alice);
+    vm.prank(_alice);
+    _vault.withdraw(_assets, _alice, _alice);
+    assertEq(_asset.balanceOf(_alice), _before + 150);
+  }
+
+  /// @dev A claim while the main request is still in the closed period leaves the open period's part in place
+  function test_AClaimWhileTheSecondPartWaitsKeepsIt() external {
+    _requestDeposit(_alice, 100);
+    _settleAtPar();
+    _requestDeposit(_alice, 30);
+    _close();
+    _requestDeposit(_alice, 20);
+    uint256 _shares = _vault.maxMint(_alice);
+    assertEq(_shares, 100 * _PAR);
+    vm.prank(_alice);
+    _vault.mint(_shares, _alice, _alice);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 50);
+    _settleClosed(_supply() / _PAR, type(uint256).max);
+    _settleAtPar();
+    assertEq(_vault.maxMint(_alice), 50 * _PAR);
+  }
+
+  /// @dev A recovery of claimable amounts while the second part waits keeps it too
+  function test_ARecoveryOfClaimableAmountsKeepsTheSecondPart() external {
+    _requestDeposit(_alice, 100);
+    _settleAtPar();
+    _requestDeposit(_alice, 30);
+    _close();
+    _requestDeposit(_alice, 20);
+    vm.prank(_agent);
+    _vault.recoverClaimable(_alice, _bob);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 50);
+  }
+
+  /// @dev The open period's part is the agent's and the closed period's the settler's
+  function test_EachPartHasItsRole() external {
+    _requestDeposit(_alice, 100);
+    _close();
+    _requestDeposit(_alice, 50);
+    uint256 _before = _asset.balanceOf(_alice);
+    vm.prank(_agent);
+    _vault.rejectDepositRequest(_alice);
+    assertEq(_asset.balanceOf(_alice), _before + 50);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 100);
+    bytes32 _settlerRole = _vault.SETTLER_ROLE();
+    vm.expectRevert(_noRole(_agent, _settlerRole));
+    vm.prank(_agent);
+    _vault.rejectDepositRequest(_alice);
+    vm.prank(_settler);
+    _vault.rejectDepositRequest(_alice);
+    assertEq(_asset.balanceOf(_alice), _before + 150);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+    (uint256 _closedPaid,,) = _vault.periodBook(1, true);
+    (uint256 _openPaid,,) = _vault.periodBook(2, true);
+    assertEq(_closedPaid, 0);
+    assertEq(_openPaid, 0);
+  }
+
+  /// @dev An account with both roles takes the closed period's part first
+  function test_BothRolesTakeTheClosedPartFirst() external {
+    _requestDeposit(_alice, 100);
+    _close();
+    _requestDeposit(_alice, 50);
+    vm.startPrank(_admin);
+    _vault.grantRole(_vault.AGENT_ROLE(), _settler);
+    vm.stopPrank();
+    uint256 _before = _asset.balanceOf(_alice);
+    vm.prank(_settler);
+    _vault.rejectDepositRequest(_alice);
+    assertEq(_asset.balanceOf(_alice), _before + 100);
+    vm.prank(_settler);
+    _vault.rejectDepositRequest(_alice);
+    assertEq(_asset.balanceOf(_alice), _before + 150);
+  }
+}
+
+/// @notice A pending deposit whose controller the asset will not pay is recovered to a verified account (the review's M-5)
+contract Gated7540VaultUnit_RecoverDeposit is Gated7540VaultUnitTest {
+  function _recover(
+    address _caller
+  ) internal {
+    vm.prank(_caller);
+    _vault.recoverDepositRequest(_alice, _bob);
+  }
+
+  function test_TheAgentRecoversAnOpenRequestAndItEmits() external {
+    _requestDeposit(_alice, 100);
+    uint256 _before = _asset.balanceOf(_bob);
+    vm.expectEmit(address(_vault));
+    emit IGated7540Vault.DepositRequestRecovered(_alice, _bob, 100, _agent);
+    _recover(_agent);
+    assertEq(_asset.balanceOf(_bob), _before + 100);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+    (uint256 _paid,,) = _vault.periodBook(1, true);
+    assertEq(_paid, 0);
+  }
+
+  function test_WhenTheAssetRefusesTheController_TheRejectRevertsAndTheRecoveryPays() external {
+    _requestDeposit(_alice, 100);
+    vm.mockCallRevert(address(_asset), abi.encodeCall(IERC20.transfer, (_alice, 100)), 'blocked');
+    vm.expectRevert();
+    vm.prank(_agent);
+    _vault.rejectDepositRequest(_alice);
+    _recover(_agent);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+  }
+
+  function test_TheClosedPeriodsRequestIsTheSettlers() external {
+    _requestDeposit(_alice, 100);
+    vm.prank(_settler);
+    _vault.closePeriod();
+    bytes32 _settlerRole = _vault.SETTLER_ROLE();
+    vm.expectRevert(_noRole(_agent, _settlerRole));
+    _recover(_agent);
+    _recover(_settler);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 0);
+  }
+
+  function test_ARecipientThePolicyRefusesIsRefused() external {
+    _requestDeposit(_alice, 100);
+    _hookDecides(Reasons.RECEIVER_NOT_ELIGIBLE);
+    vm.expectRevert(
+      abi.encodeWithSelector(
+        IGated7540Vault.Gated7540Vault_RecipientNotEligible.selector, Reasons.RECEIVER_NOT_ELIGIBLE
+      )
+    );
+    _recover(_agent);
+  }
+
+  function test_WhenNothingIsPending_ItReverts() external {
+    vm.expectRevert(IGated7540Vault.Gated7540Vault_NothingPending.selector);
+    _recover(_agent);
+  }
+
+  function test_WhenTheRecipientIsZero_ItReverts() external {
+    _requestDeposit(_alice, 100);
+    vm.expectRevert(IGated7540Vault.Gated7540Vault_ZeroAddress.selector);
+    vm.prank(_agent);
+    _vault.recoverDepositRequest(_alice, address(0));
+  }
+
+  function testFuzz_SomeoneWithoutARoleCannotRecover(
+    address _caller
+  ) external {
+    if (_caller == _agent) _caller = _stranger;
+    _requestDeposit(_alice, 100);
+    bytes32 _agentRole = _vault.AGENT_ROLE();
+    vm.expectRevert(_noRole(_caller, _agentRole));
+    _recover(_caller);
   }
 }

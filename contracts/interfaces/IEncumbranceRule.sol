@@ -5,14 +5,15 @@ import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
 
 /**
  * @title IEncumbranceRule
- * @notice Keeps a holder's balance at or above what it has pledged in one `LienAgent`. A movement that would leave the
- *         sender with less is rejected with `Reasons.ENCUMBERED`
+ * @notice Keeps a holder's balance at or above what it has pledged in one `LienAgent`, and, for every kind but FORCED,
+ *         above that and its frozen amount together. A movement that would leave the sender with less is rejected with
+ *         `Reasons.ENCUMBERED`
  * @dev Judges every kind that has a sender, FORCED included: the token's own agent closes a lien with
  *      `ILienAgent.cancel` before it takes pledged tokens, and the lien agent lowers a lien before it moves a seized
  *      amount, so neither needs an exception and the decision never reads the operator. A mint has no sender and a
  *      move to oneself changes no balance; neither is judged. The rule keeps no state: it reads the sender's pledged
- *      total from the agent, a view call, and the balance from the context. It has no account-level opinion: the
- *      bound is quantitative
+ *      total from the agent and the frozen amount from the token, view calls, and the balance from the context. It has
+ *      no account-level opinion: the bound is quantitative
  */
 interface IEncumbranceRule is IComplianceRule {
   /**

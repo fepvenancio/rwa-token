@@ -93,6 +93,15 @@ interface IGated7540Vault {
   event RedeemRequestRecovered(address indexed _controller, address indexed _to, uint256 _shares, address _agent);
 
   /**
+   * @notice Emitted when a pending deposit whose controller cannot be paid back is recovered
+   * @param _controller The controller whose request was cleared
+   * @param _to The verified recovery account that received the assets
+   * @param _assets The assets paid
+   * @param _agent The account that recovered them
+   */
+  event DepositRequestRecovered(address indexed _controller, address indexed _to, uint256 _assets, address _agent);
+
+  /**
    * @notice Emitted when a pending redemption request is rejected; the shares go back to the controller
    * @param _controller The controller
    * @param _shares The shares returned
@@ -121,7 +130,8 @@ interface IGated7540Vault {
   error Gated7540Vault_ControllerNotEligible(bytes32 _reason);
 
   /**
-   * @notice Thrown when a controller with a request in an earlier, unsettled period requests again
+   * @notice Not thrown any more: a controller with a request in the closed period files a second one in the open period.
+   *         Kept so that the interface's errors do not change
    * @param _period The period the earlier request is in
    */
   error Gated7540Vault_EarlierRequestUnsettled(uint256 _period);
@@ -220,9 +230,9 @@ interface IGated7540Vault {
   ) external;
 
   /**
-   * @notice Recovers a controller's whole pending redemption, a carried part included, to a verified account (an
+   * @notice Recovers one part of a controller's pending redemption, a carried part included, to a verified account (an
    *         enforcement action)
-   * @dev AGENT_ROLE while the request's period is open, SETTLER_ROLE once it has closed. Clears the controller's pending
+   * @dev AGENT_ROLE for the part of the request in the open period, SETTLER_ROLE for the part in the closed one; a caller with SETTLER_ROLE takes the closed part first. Clears the controller's pending
    *      bookkeeping and moves the escrowed shares to `_to` internally as FORCED: bypasses pause, lockup and the holder
    *      cap, but `_to` must pass the token's policy (identity, freeze, fund class). The path for a controller that was de-verified, whose reject reverts. Reverts
    *      if nothing is pending
@@ -235,8 +245,22 @@ interface IGated7540Vault {
   ) external;
 
   /**
-   * @notice Rejects a controller's whole pending deposit and returns the assets to the controller
-   * @dev AGENT_ROLE while the request's period is open, SETTLER_ROLE once it has closed. The way to unstick a request
+   * @notice Recovers a controller's pending deposit to a verified account (an enforcement action)
+   * @dev Takes the part `rejectDepositRequest` would take, under the same roles: AGENT_ROLE for the open period's part,
+   *      SETTLER_ROLE for the closed period's. Clears it and pays its assets to `_to`, which must pass the token's policy
+   *      as the receiver of an enforcement move, as in `recoverClaimable`. The path for a controller the asset will not
+   *      pay, a gated cash token that refuses it or a blocklist, whose reject reverts. Reverts if nothing is pending
+   * @param _controller The controller
+   * @param _to The verified recovery account, e.g. the treasury
+   */
+  function recoverDepositRequest(
+    address _controller,
+    address _to
+  ) external;
+
+  /**
+   * @notice Rejects one part of a controller's pending deposit and returns the assets to the controller
+   * @dev AGENT_ROLE for the part of the request in the open period, SETTLER_ROLE for the part in the closed one; a caller with SETTLER_ROLE takes the closed part first. The way to unstick a request
    *      whose controller became ineligible (no cancellation)
    * @param _controller The controller
    */
@@ -245,9 +269,9 @@ interface IGated7540Vault {
   ) external;
 
   /**
-   * @notice Rejects a controller's whole pending redemption, a carried part included, and returns the escrowed shares to
+   * @notice Rejects one part of a controller's pending redemption, a carried part included, and returns the escrowed shares to
    *         the controller
-   * @dev AGENT_ROLE while the request's period is open, SETTLER_ROLE once it has closed. Returned as a plain TRANSFER, so
+   * @dev AGENT_ROLE for the part of the request in the open period, SETTLER_ROLE for the part in the closed one; a caller with SETTLER_ROLE takes the closed part first. Returned as a plain TRANSFER, so
    *      the full policy applies to the controller (identity, cap, pause, lockup, and freeze on the escrow). If it is
    *      blocked this reverts and the shares stay escrowed for `recoverRedeemRequest`
    * @param _controller The controller

@@ -197,7 +197,7 @@
     <ul class="plain">
       <li><b>So it needs a credential on each vault's policy.</b> Without one the vault refuses it (<code>test_WithoutACredential_TheVaultRefusesIt</code>). Anyone can deploy an instance, and each instance is judged by its address. If the asset is itself a gated token, this contract holds it for the length of the call, so it needs to pass the asset's policy as well.</li>
       <li><b>The investor is judged too.</b> On a 4626 an investor the policy refuses has a <code>maxDeposit</code> of zero, the call reverts with <code>ERC4626ExceededMaxDeposit</code>, and the investor keeps its cash (<code>test_AnInvestorThePolicyRefusesIsRefused</code>). On a 7540 it reverts with <code>Gated7540Vault_ControllerNotEligible(reason)</code>.</li>
-      <li><b>The vault's other conditions apply as on any deposit</b>: its pause, its minimum position, and on a 7540 a controller with a request in an earlier unsettled period waits (<code>Gated7540Vault_EarlierRequestUnsettled</code>).</li>
+      <li><b>The vault's other conditions apply as on any deposit</b>: its pause and its minimum position. On a 7540 a controller with a request in the closed period files a second one, in the open period.</li>
     </ul>
   </div>
 </section>

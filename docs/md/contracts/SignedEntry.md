@@ -88,7 +88,7 @@ No vault has code for this contract. When it calls `deposit` or `requestDeposit`
 
 - **So it needs a credential on each vault's policy.** Without one the vault refuses it (`test_WithoutACredential_TheVaultRefusesIt`). Anyone can deploy an instance, and each instance is judged by its address. If the asset is itself a gated token, this contract holds it for the length of the call, so it needs to pass the asset's policy as well.
 - **The investor is judged too.** On a 4626 an investor the policy refuses has a `maxDeposit` of zero, the call reverts with `ERC4626ExceededMaxDeposit`, and the investor keeps its cash (`test_AnInvestorThePolicyRefusesIsRefused`). On a 7540 it reverts with `Gated7540Vault_ControllerNotEligible(reason)`.
-- **The vault's other conditions apply as on any deposit**: its pause, its minimum position, and on a 7540 a controller with a request in an earlier unsettled period waits (`Gated7540Vault_EarlierRequestUnsettled`).
+- **The vault's other conditions apply as on any deposit**: its pause and its minimum position. On a 7540 a controller with a request in the closed period files a second one, in the open period.
 
 <a id="relayer"></a>
 ## What a relayer can and cannot do with a signature it holds

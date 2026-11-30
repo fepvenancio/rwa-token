@@ -329,6 +329,18 @@ interface INavDesk {
   ) external;
 
   /**
+   * @notice Forwards the vault's recovery of a pending deposit, out of a stuck period
+   * @dev The vault's AGENT_ROLE, with no proposal on the table and the period closed for longer than `maxReportAge`.
+   *      Emits `RequestReleased` on the deposit side
+   * @param _controller The controller
+   * @param _to The verified recovery account
+   */
+  function recoverDepositRequest(
+    address _controller,
+    address _to
+  ) external;
+
+  /**
    * @notice Forwards the vault's reject of a pending request, out of a stuck period, so that cash that was never invested
    *         can always go back. No price is on the table, so nobody can use it as a free option on a known price
    * @dev The vault's AGENT_ROLE, with no proposal on the table and the period closed for longer than `maxReportAge`
