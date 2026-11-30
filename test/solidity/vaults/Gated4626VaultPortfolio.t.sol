@@ -578,6 +578,25 @@ contract Gated4626VaultPortfolio_Counting is Gated4626VaultPortfolioTest {
   }
 
   /// @dev A count that finds the value flat restarts the limit's clock, so a year of counts stores up no allowance
+  /// @dev A deposit of nothing while no price can be used moves nothing, the limit's clock included
+  function test_ADepositOfNothingWhileStoppedLeavesTheClock() external {
+    _allocate(_IN / 2);
+    _asset.mint(address(_portfolio), _IN);
+    vm.warp(block.timestamp + _YEAR);
+    _target.setBroken(true);
+    _deposit(_bob, 0);
+    vm.prank(_bob);
+    _vault.mint(0, _bob);
+    _target.setBroken(false);
+    assertEq(_vault.totalAssets(), _IN + _IN * _RATE / 10_000);
+  }
+
+  /// @dev A deposit of nothing sends the portfolio nothing
+  function test_ADepositOfNothingSendsThePortfolioNothing() external {
+    vm.expectCall(address(_asset), abi.encodeCall(IERC20.transfer, (address(_portfolio), 0)), 0);
+    _deposit(_bob, 0);
+  }
+
   function test_AFlatYearStoresUpNoAllowance() external {
     vm.warp(block.timestamp + _YEAR);
     _vault.accrue();
@@ -1198,8 +1217,8 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertEq(_vault.mark(), _vault.convertToAssets(1e18));
   }
 
-  /// @dev Plugged during a read of nothing, a mark taken from `totalAssets()` would charge a performance fee on principal
-  function test_AFirstPlugDuringAReadOfNothingStartsTheMarkAtTheLastPrice() external {
+  /// @dev During a read of nothing no price can be dealt at, so a first plug waits: a mark taken then would be stale
+  function test_AFirstPlugDuringAReadOfNothingIsRefused() external {
     _asset.mint(address(_portfolio), _IN);
     vm.warp(block.timestamp + _YEAR);
     _vault.accrue();
@@ -1208,8 +1227,34 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     _allocate(_asset.balanceOf(address(_portfolio)));
     _target.lose(_asset.balanceOf(address(_target)));
     assertEq(_vault.totalAssets(), 0);
+    vm.expectRevert(IGated4626Vault.Gated4626Vault_PriceNotFresh.selector);
     _charge();
-    assertEq(_vault.mark(), _price);
+    assertEq(_vault.feeModel(), address(0));
+  }
+
+  /// @dev A first plug while no price can be used would start the mark at a stale count
+  function test_AFirstPlugWhileNoPriceCanBeUsedIsRefused() external {
+    _allocate(_IN / 2);
+    _target.setBroken(true);
+    vm.expectRevert(IGated4626Vault.Gated4626Vault_PriceNotFresh.selector);
+    _vault.setFeeModel(address(_model));
+    _target.setBroken(false);
+    _charge();
+    assertEq(_vault.feeModel(), address(_model));
+  }
+
+  /// @dev The outgoing model is charged up to the swap, which it cannot be while no price can be used
+  function test_ASwapWhileNoPriceCanBeUsedIsRefused() external {
+    _charge();
+    FeeModel _next = new FeeModel(_recipient, 100, 1000, 0, false);
+    _registry.attest(address(_next).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _allocate(_IN / 2);
+    _target.setBroken(true);
+    vm.expectRevert(IGated4626Vault.Gated4626Vault_PriceNotFresh.selector);
+    _vault.setFeeModel(address(_next));
+    _target.setBroken(false);
+    _vault.setFeeModel(address(_next));
+    assertEq(_vault.feeModel(), address(_next));
   }
 
   function test_TheManagementFeeAccruesWithTime() external {
@@ -1591,7 +1636,8 @@ contract Gated4626VaultPortfolio_Fees is Gated4626VaultPortfolioTest {
     assertEq(_vault.lastCounted(), 0);
     assertEq(_vault.mark(), 1e12);
 
-    assertEq(_deposit(_bob, _IN), _IN * (1e6 + 1));
+    // One share unit counts as none, so the deposit prices at par.
+    assertEq(_deposit(_bob, _IN), _IN * 1e6);
     _asset.mint(address(_portfolio), 2 * _IN);
     vm.warp(block.timestamp + 100 * _YEAR);
     _vault.accrue();
@@ -1820,10 +1866,12 @@ contract Gated4626VaultPortfolio_Storage is Gated4626VaultPortfolioTest {
   }
 }
 
-/// @notice A redemption can take the counted value to nothing while share units remain: below about half par, the last
-///         holder but one takes all of it. Such a vault is closed to deposits for good, and its value comes back from
-///         one unit under the limit
+/// @notice A counted value of nothing with share units left cannot be reached: below about half par a redemption would
+///         take all of it, so it leaves one unit while `1e6` share units remain, and `maxWithdraw` says so; a fee leaves
+///         one unit too
 contract Gated4626VaultPortfolio_CountedToNothing is Gated4626VaultPortfolioTest {
+  uint256 internal _counted;
+
   function setUp() public override {
     super.setUp();
     _plug();
@@ -1838,52 +1886,67 @@ contract Gated4626VaultPortfolio_CountedToNothing is Gated4626VaultPortfolioTest
       _vault.accrue();
     }
     assertFalse(_vault.exitOnly());
+    _counted = _vault.lastCounted();
+  }
+
+  function test_ARedemptionOfAllButAMillionShareUnitsLeavesOneUnit() external {
     uint256 _all = _vault.balanceOf(_alice);
     assertEq(_vault.maxRedeem(_alice), _all);
+    uint256 _before = _asset.balanceOf(_alice);
+    vm.prank(_alice);
+    uint256 _assets = _vault.redeem(_all, _alice, _alice);
+    assertEq(_assets, _counted - 1);
+    assertEq(_asset.balanceOf(_alice), _before + _counted - 1);
+    assertEq(_vault.lastCounted(), 1);
+    assertEq(_vault.totalSupply(), 1e6);
+    assertFalse(_vault.exitOnly());
+  }
+
+  function test_MaxWithdrawSaysSoAndWithdrawingItSucceeds() external {
+    uint256 _max = _vault.maxWithdraw(_alice);
+    assertEq(_max, _counted - 1);
+    vm.prank(_alice);
+    _vault.withdraw(_max, _alice, _alice);
+    assertEq(_vault.lastCounted(), 1);
+    vm.expectRevert();
+    vm.prank(_alice);
+    _vault.withdraw(1, _alice, _alice);
+  }
+
+  /// @dev The vault deals on: a deposit prices at the counted value
+  function test_TheVaultDealsOn() external {
+    uint256 _all = _vault.balanceOf(_alice);
     vm.prank(_alice);
     _vault.redeem(_all, _alice, _alice);
-    assertEq(_vault.lastCounted(), 0, 'counted to nothing');
-    assertEq(_vault.totalSupply(), 1e6, 'with share units left');
-  }
-
-  function test_DepositsCloseForGood() external {
-    _asset.mint(address(_portfolio), 1);
-    assertTrue(_vault.exitOnly());
-    assertEq(_vault.maxDeposit(_alice), 0);
-    assertEq(_vault.maxMint(_alice), 0);
-    vm.expectRevert(abi.encodeWithSelector(ERC4626Upgradeable.ERC4626ExceededMaxDeposit.selector, _alice, _IN, 0));
+    assertGt(_vault.maxDeposit(_alice), 0);
     _deposit(_alice, _IN);
+    assertEq(_vault.lastCounted(), _IN + 1);
   }
+}
 
-  /// @dev While the portfolio reads nothing dealing stops: a holder redeeming then would burn its shares for nothing
-  function test_WhileThePortfolioReadsNothingNobodyRedeems() external {
-    assertEq(_portfolio.pricedValue(), 0);
-    assertEq(_vault.maxRedeem(_bob), 0);
-    assertEq(_vault.maxDeposit(_bob), 0);
-    vm.expectRevert(abi.encodeWithSelector(ERC4626Upgradeable.ERC4626ExceededMaxRedeem.selector, _bob, 1, 0));
-    vm.prank(_bob);
-    _vault.redeem(1, _bob, _bob);
-  }
-
-  /// @dev Without this, a deposit buys at a total of nothing and takes what the portfolio still holds
-  function test_ADepositCannotTakeWhatThePortfolioStillHolds() external {
-    _asset.mint(address(_portfolio), _IN);
-    vm.warp(block.timestamp + _YEAR);
-    vm.expectRevert();
-    _deposit(_alice, _IN);
-    assertEq(_vault.balanceOf(_alice), 0);
-  }
-
-  function test_TheValueComesBackUnderTheLimitFromOneUnit() external {
-    _asset.mint(address(_portfolio), _IN);
-    vm.warp(block.timestamp + 1 days);
-    assertEq(_vault.totalAssets(), 1, 'at 10% a year, one unit stays one unit');
-    _vault.setMaxRate(_MAX_RATE);
-    vm.warp(block.timestamp + 1 days);
-    uint256 _expected = 1 + Math.mulDiv(1, _MAX_RATE * 1 days, 1e4 * _YEAR);
-    assertEq(_vault.totalAssets(), _expected);
+/// @notice A fee never takes the counted value to nothing while `1e6` share units remain
+contract Gated4626VaultPortfolio_FeeLeavesAUnit is Gated4626VaultPortfolioTest {
+  function test_AFeeAsLargeAsTheValueLeavesOneUnit() external {
+    _plug();
+    assertEq(_deposit(_alice, 1e6), 1e12);
+    FeeModel _model = new FeeModel(_recipient, 500, 0, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _vault.setFeeModel(address(_model));
+    vm.warp(block.timestamp + 25 * _YEAR);
     _vault.accrue();
-    assertEq(_vault.lastCounted(), _expected);
+    assertEq(_vault.lastCounted(), 1);
+    assertFalse(_vault.exitOnly());
+  }
+}
+
+/// @notice Fewer share units than `1e6` count as no shares, so an entry prices at par, not against the dust
+contract Gated4626VaultPortfolio_DustSupply is Gated4626VaultPortfolioTest {
+  function test_ADepositIntoADustSupplyPricesAtPar() external {
+    _plug();
+    vm.prank(_alice);
+    _vault.mint(999_999, _alice);
+    assertEq(_vault.totalSupply(), 999_999);
+    assertEq(_deposit(_bob, 1e6), 1e12);
   }
 }
 
@@ -1906,6 +1969,18 @@ contract Gated4626VaultPortfolio_SmallVault is Gated4626VaultPortfolioTest {
     }
     // About 38 over 1,200 seconds at 10% a year, less what each step rounds off.
     assertGt(_vault.lastCounted(), _SMALL + 30);
+  }
+
+  /// @dev A deposit moves the clock by the weight of what it adds: one unit keeps the time a stalled count kept
+  function test_ADepositOfOneUnitKeepsTheTimeAStalledCountKept() external {
+    _asset.mint(address(_portfolio), _SMALL);
+    vm.warp(block.timestamp + 30);
+    _vault.accrue();
+    assertEq(_vault.lastCounted(), _SMALL, 'stalled: the step rounds to nothing');
+    _deposit(_bob, 1);
+    vm.warp(block.timestamp + 2);
+    _vault.accrue();
+    assertEq(_vault.lastCounted(), _SMALL + 1 + Math.mulDiv(_SMALL + 1, _RATE * 32, 1e4 * _YEAR));
   }
 
   /// @dev A count that finds no change keeps the clock; the money a deposit adds must not earn for time before it
@@ -1941,17 +2016,6 @@ contract Gated4626VaultPortfolio_FeesOnAFewShares is Gated4626VaultPortfolioTest
     vm.warp(block.timestamp + 1);
     _vault.accrue();
     assertEq(_vault.feesOwed(), 0);
-  }
-
-  /// @dev At the highest management rate and the cap on age the model can answer the whole of what it is given
-  function test_AFeeAsLargeAsTheValueDoesNotRevert() external {
-    FeeModel _model = new FeeModel(_recipient, 500, 0, 0, false);
-    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
-    _vault.setFeeModel(address(_model));
-    vm.warp(block.timestamp + 25 * _YEAR);
-    _vault.totalAssets();
-    _vault.accrue();
-    assertLe(_vault.feesOwed(), 1e6 + 1);
   }
 }
 

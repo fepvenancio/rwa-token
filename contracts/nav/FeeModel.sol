@@ -116,6 +116,12 @@ contract FeeModel is IFeeModel {
   ) private view returns (uint256 _paid, uint256 _newMark, bool _markMoved, uint256 _newPaidSince) {
     _newMark = _mark;
     _newPaidSince = _paidSince;
+    // With no performance rate the mark still follows the price up, so a later model with a rate charges only on gains
+    // made under it.
+    if (PERFORMANCE_BPS == 0) {
+      if (_price > _mark) return (0, _price, true, 0);
+      return (0, _mark, false, _paidSince);
+    }
     uint256 _hurdled = _mark + Math.mulDiv(_mark, HURDLE_BPS * Math.min(_markAge, _MAX_AGE), _BPS * _YEAR);
     // What the price would be had nothing been paid since the mark moved.
     uint256 _before = _price + _paidSince;

@@ -313,7 +313,7 @@ Else, under 1e6 share units: totalAssets() = 0</pre>
       <tbody>
         <tr><td><code>maxDeposit(receiver)</code>, <code>maxMint(receiver)</code></td><td>The hook or the pause would refuse a mint of <code>type(uint128).max</code> to <code>receiver</code>; or no price can be used; or the vault is exit-only.</td><td><code>type(uint256).max</code></td></tr>
         <tr><td><code>maxRedeem(owner)</code></td><td>The hook or the pause would refuse a burn of 0 from <code>owner</code>; or no price can be used.</td><td>The unfrozen balance, <code>balanceOf(owner) − getFrozenTokens(owner)</code> or 0 when the frozen amount is the larger. With a portfolio, cut down to what <code>liquidAssets()</code> can pay when the position is worth more than that.</td></tr>
-        <tr><td><code>maxWithdraw(owner)</code></td><td><code>maxRedeem(owner)</code> does.</td><td><code>maxRedeem(owner)</code> converted to assets, rounded down.</td></tr>
+        <tr><td><code>maxWithdraw(owner)</code></td><td><code>maxRedeem(owner)</code> does.</td><td><code>maxRedeem(owner)</code> converted to assets, rounded down, and one unit less than all of the value counted when that would leave <code>1e6</code> share units or more, as a redemption of them pays (<code>test_MaxWithdrawSaysSoAndWithdrawingItSucceeds</code>).</td></tr>
       </tbody>
     </table>
   </div>

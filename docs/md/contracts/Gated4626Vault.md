@@ -120,7 +120,7 @@ ERC-4626 lets a vault say how much an account may deposit or redeem right now, a
 |---|---|---|
 | `maxDeposit(receiver)`, `maxMint(receiver)` | The hook or the pause would refuse a mint of `type(uint128).max` to `receiver`; or no price can be used; or the vault is exit-only. | `type(uint256).max` |
 | `maxRedeem(owner)` | The hook or the pause would refuse a burn of 0 from `owner`; or no price can be used. | The unfrozen balance, `balanceOf(owner) − getFrozenTokens(owner)` or 0 when the frozen amount is the larger. With a portfolio, cut down to what `liquidAssets()` can pay when the position is worth more than that. |
-| `maxWithdraw(owner)` | `maxRedeem(owner)` does. | `maxRedeem(owner)` converted to assets, rounded down. |
+| `maxWithdraw(owner)` | `maxRedeem(owner)` does. | `maxRedeem(owner)` converted to assets, rounded down, and one unit less than all of the value counted when that would leave `1e6` share units or more, as a redemption of them pays (`test_MaxWithdrawSaysSoAndWithdrawingItSucceeds`). |
 
 - **Redeeming the maximum works.** `redeem(maxRedeem(owner))` succeeds and one more share reverts, with and without a portfolio, apart from the minimum-position case below (`test_WhenRedeemingMaxRedeem_ItSucceedsAndOneMoreReverts`, `test_RedeemingMaxRedeemSucceedsAndOneMoreReverts`). A position that is wholly liquid is not cut down by rounding (`testFuzz_WhenAHoldersWholePositionIsLiquid_MaxRedeemIsAllOfIt`).
 - **Rounding down for `maxWithdraw`.** `withdraw` rounds the shares it burns up. Deriving `maxWithdraw` from `maxRedeem` with floor rounding means it does not promise assets that `withdraw` could not deliver (`test_WhenThePriceMoves_WithdrawingMaxWithdrawAlwaysSucceeds`).

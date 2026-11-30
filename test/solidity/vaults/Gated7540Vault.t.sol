@@ -3001,3 +3001,18 @@ contract Gated7540VaultUnit_RecoverDeposit is Gated7540VaultUnitTest {
     _recover(_caller);
   }
 }
+
+/// @notice Two parts of one request, each within a period's book, answer their sum even above 128 bits
+contract Gated7540VaultUnit_PendingSum is Gated7540VaultUnitTest {
+  function test_TwoPartsAbove128BitsTogetherAnswerTheirSum() external {
+    uint256 _half = uint256(type(uint128).max) / 2 + 1;
+    _asset.mint(_alice, 2 * _half);
+    vm.prank(_alice);
+    _vault.requestDeposit(_half, _alice, _alice);
+    vm.prank(_settler);
+    _vault.closePeriod();
+    vm.prank(_alice);
+    _vault.requestDeposit(_half, _alice, _alice);
+    assertEq(_vault.pendingDepositRequest(0, _alice), 2 * _half);
+  }
+}

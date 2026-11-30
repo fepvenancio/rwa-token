@@ -21,7 +21,7 @@ import {Gated7540Common} from 'contracts/vaults/Gated7540Common.sol';
  * @notice The settlement and recovery functions of `Gated7540Vault`, as specified in `IGated7540Vault`. The vault's named
  *         functions hand these calls here by delegatecall, so they run on the vault's storage, with its caller
  * @dev Created by the vault implementation's constructor, so the implementation's attested codehash pins its address. It
- *      inherits the base for its internals. The vault forwards only these six selectors, so the base's external functions
+ *      inherits the base for its internals. The vault forwards only these seven selectors, so the base's external functions
  *      in this contract cannot be reached from a proxy. Reached directly it has its own empty storage: nobody holds a role
  *      on it, nobody can be granted one, it has no initializer that could change that, and it holds no money
  * @custom:oz-upgrades-unsafe-allow missing-initializer
@@ -84,7 +84,7 @@ contract Gated7540Settlement is Gated7540Common {
   }
 
   /**
-   * @notice Rejects a controller's whole pending deposit, as `IGated7540Vault.rejectDepositRequest` specifies
+   * @notice Rejects one part of a controller's pending deposit, as `IGated7540Vault.rejectDepositRequest` specifies
    * @param _controller The controller
    */
   function rejectDepositRequest(
@@ -98,7 +98,7 @@ contract Gated7540Settlement is Gated7540Common {
   }
 
   /**
-   * @notice Rejects a controller's whole pending redemption, as `IGated7540Vault.rejectRedeemRequest` specifies
+   * @notice Rejects one part of a controller's pending redemption, as `IGated7540Vault.rejectRedeemRequest` specifies
    * @param _controller The controller
    */
   function rejectRedeemRequest(
@@ -171,7 +171,7 @@ contract Gated7540Settlement is Gated7540Common {
   }
 
   /**
-   * @notice Recovers a controller's whole pending redemption, as `IGated7540Vault.recoverRedeemRequest` specifies
+   * @notice Recovers one part of a controller's pending redemption, as `IGated7540Vault.recoverRedeemRequest` specifies
    * @param _controller The controller
    * @param _to The verified recovery account
    */

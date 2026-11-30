@@ -327,7 +327,7 @@ contract Gated7540Vault is
     address _controller
   ) external view returns (uint256 _pendingAssets) {
     (Request memory _r, uint128 _later,) = _roll(_controller, true);
-    _pendingAssets = _r.pending + _later;
+    _pendingAssets = uint256(_r.pending) + _later;
   }
 
   /// @inheritdoc IERC7540Redeem
@@ -336,7 +336,7 @@ contract Gated7540Vault is
     address _controller
   ) external view returns (uint256 _pendingShares) {
     (Request memory _r, uint128 _later,) = _roll(_controller, false);
-    _pendingShares = _r.pending + _later;
+    _pendingShares = uint256(_r.pending) + _later;
   }
 
   /**

@@ -272,6 +272,39 @@ contract LienAgent_Pledge is LienAgentTest {
     assertEq(_liens.lienCount(), 0);
   }
 
+  /// @dev An enforcement move of free tokens from a pledgor with a freeze is refused until the agent lowers the freeze, so
+  ///      the freeze never slides onto pledged tokens and every seizure stays possible (the second review's H-3)
+  function test_AnEnforcementMoveCannotSlideAFreezeOntoPledgedTokens() public {
+    vm.prank(_agent);
+    _token.setFrozenTokens(_alice, 400e18);
+    uint256 _lienId = _pledge(_lenderOne, 600e18);
+    vm.expectRevert(_rejected(Reasons.ENCUMBERED));
+    vm.prank(_burner);
+    _token.burn(_alice, 400e18);
+    vm.expectRevert(_rejected(Reasons.ENCUMBERED));
+    vm.prank(_agent);
+    _token.forcedTransfer(_alice, _quarantine, 400e18);
+
+    vm.startPrank(_agent);
+    _token.setFrozenTokens(_alice, 0);
+    _token.forcedTransfer(_alice, _quarantine, 400e18);
+    vm.stopPrank();
+    vm.prank(_lenderOne);
+    _liens.seize(_lienId, 600e18);
+    assertEq(_token.balanceOf(_lenderOne), 600e18);
+  }
+
+  /// @dev A probe of nothing passes for a pledgor whose pledged and frozen amounts exceed its balance (the second
+  ///      review's H-4), as a 7540's payout probe asks
+  function test_AProbeOfNothingPassesWhateverIsPledgedAndFrozen() public {
+    _pledge(_lenderOne, 1000e18);
+    vm.prank(_agent);
+    _token.setFrozenTokens(_alice, 1);
+    (bool _ok, bytes32 _reason) = _token.canTransferWithReason(_alice, address(0), 0);
+    assertTrue(_ok);
+    assertEq(_reason, Reasons.TRANSFER_OK);
+  }
+
   function test_APledgeOpensALienAndNothingMoves() public {
     vm.expectEmit(address(_liens));
     emit ILienAgent.LienOpened(1, address(_token), _alice, _lenderOne, 400e18);

@@ -4,7 +4,7 @@
 
 # Gated4626Management
 
-The management code of a [Gated4626Vault](Gated4626Vault.md), in a second contract. The vault keeps every function by name and hands four of them here, where they run on the vault's own storage with the vault's own caller. Reached directly, this contract acts on empty storage of its own and touches no vault.
+The management code of a [Gated4626Vault](Gated4626Vault.md), in a second contract. The vault keeps every function by name and hands five of them here, and the write-off of lost fees from its own deposit, where they run on the vault's own storage with the vault's own caller. Reached directly, this contract acts on empty storage of its own and touches no vault.
 
 - **contracts/vaults/Gated4626Management.sol**
 - created by: **the implementation's constructor**
@@ -25,13 +25,13 @@ The management code of a [Gated4626Vault](Gated4626Vault.md), in a second contra
 
 A vault is a proxy: a small contract that keeps the address, the balances and the roles, and runs shared code with a `delegatecall`. That code is the implementation. A `delegatecall` runs another contract's code as if it were the caller's own. The vault's implementation does the same once more for these four functions.
 
-> **Diagram.** How a call reaches the second contract. An investor calls the vault's address, the TokenProxy, which holds the storage, the roles, the shares and the money. The proxy delegatecalls the Gated4626Vault implementation, and deposits and redemptions run there. The timelock, the guardian, or anyone paying out fees also calls the vault's address. The proxy delegatecalls the implementation, and the implementation delegatecalls Gated4626Management for setPortfolio, setMaxRate, setFeeModel and collectFees. All of it runs on the vault's storage: the caller stays the caller, the events come from the vault's address, and a revert comes back as it came.
+> **Diagram.** How a call reaches the second contract. An investor calls the vault's address, the TokenProxy, which holds the storage, the roles, the shares and the money. The proxy delegatecalls the Gated4626Vault implementation, and deposits and redemptions run there. The timelock, the guardian, or anyone paying out fees also calls the vault's address. The proxy delegatecalls the implementation, and the implementation delegatecalls Gated4626Management for setPortfolio, setMaxRate, setFeeModel, accrue and collectFees, and for the write-off of lost fees a deposit makes. All of it runs on the vault's storage: the caller stays the caller, the events come from the vault's address, and a revert comes back as it came.
 >
 > **Two hand-offs, one set of books.** A role check in the second contract asks the vault's role table, because that is the storage it runs on. So the holders are the vault's, and nothing here keeps a list of its own.
 
-1. **The vault names the function.** Each of the four is one line on `Gated4626Vault`. It passes the call data, unchanged, to `MANAGEMENT_LOGIC` with OpenZeppelin's `Address.functionDelegateCall`, and a typed error comes back as it came (`test_WhenAMovedFunctionReverts_TheTypedErrorComesBack`). The vault states the whole of `IGated4626Vault`, so the compiler checks that nothing is missing.
+1. **The vault names the function.** Each of the five is one line on `Gated4626Vault`. It passes the call data, unchanged, to `MANAGEMENT_LOGIC` with OpenZeppelin's `Address.functionDelegateCall`, and a typed error comes back as it came (`test_WhenAMovedFunctionReverts_TheTypedErrorComesBack`). The vault states the whole of `IGated4626Vault`, so the compiler checks that nothing is missing.
 2. **It acts on the vault.** It writes the vault's storage (`test_WhenAMovedFunctionRuns_ItWritesTheVaultsStorage`) and its events come from the vault's address (`test_WhenAMovedFunctionRuns_TheEventsComeFromTheVault`). The money a first plug forwards leaves the vault, not this contract (`test_WhenAPlugForwardsTheVaultsBalance_ItLeavesTheVault`). A caller without the role gets the usual error naming that caller (`test_WhenCalledWithoutTheRole_TheErrorNamesTheCaller`), the guardian asked about the rate is the vault's (`test_WhenTheGuardianLowersTheRate_ItIsTheVaultsGuardianThatIsAsked`), and a batch through the vault's `multicall` keeps the caller too (`test_WhenBatched_MovedFunctionsKeepTheCaller`).
-3. **Only these four.** The vault has no fallback, so a function it does not name reverts. What an investor calls runs on the vault itself: `deposit`, `mint`, `withdraw`, `redeem`, `accrue`, share transfers and the views.
+3. **Only these five, and the write-off.** The vault has no fallback, so a function it does not name reverts. A deposit into a vault with no shares and fees owed hands `writeOffLostFees` here from inside, and nobody can call it through the vault (`test_TheWriteOffDoesNothingOnItAndCannotBeCalledThroughTheVault`). What an investor calls runs on the vault itself: `deposit`, `mint`, `withdraw`, `redeem`, share transfers and the views.
 
 <a id="fixed"></a>
 ## What is fixed, and what checks it
@@ -54,6 +54,7 @@ The comparison of the code needs someone to run it. The Node tests run the post-
 Anyone can call this contract's address. It then runs on its own storage, which holds no roles, no portfolio, no fee model and no balances.
 
 - **Nobody holds a role on it, and nobody can be granted one.** It has no initializer, so no account ever became its admin (`test_WhenTheVaultsAdminGrantsARoleOnIt_ItReverts`). Plugging a portfolio and setting a fee model revert for want of the role, even for the vault's own admin (`test_WhenTheVaultsAdminPlugsAPortfolioOnIt_ItReverts`, `test_WhenTheVaultsAdminSetsAFeeModelOnIt_ItReverts`). Setting the rate reverts with `Gated4626Vault_Unauthorized` for the vault's admin and for its guardian (`test_WhenTheVaultsAdminOrGuardianSetsTheRateOnIt_ItReverts`).
+- **There is nothing to count on it.** `accrue` reverts with `Gated4626Vault_NoPortfolio` (`test_WhenAnyoneCountsOnIt_ThereIsNoPortfolio`).
 - **There are no fees on it.** It has no fee model, so `collectFees` reverts with `Gated4626Vault_NoFeeModel` (`test_WhenAnyoneCollectsFeesOnIt_ThereIsNoFeeModel`).
 - **It cannot be upgraded.** `upgradeToAndCall` reverts with `UUPSUnauthorizedCallContext` (`test_WhenUpgradedDirectly_ItReverts`).
 - **It takes no deposit.** It has no asset and no policy, so a deposit into it reverts and no share is issued (`test_WhenAnInvestorDepositsIntoIt_ItReverts`).
@@ -70,7 +71,8 @@ Each runs through the vault, as described on the [`Gated4626Vault`](Gated4626Vau
 |---|---|---|
 | `setPortfolio(portfolio, maxRateBps)` | `DEFAULT_ADMIN_ROLE` | Plugs a portfolio, or replaces one. The rate must be above zero and at most 1e9 basis points a year. The portfolio must be attested as `PORTFOLIO`, name this vault and its asset, and refuse reported adapters. One already plugged must have no adapter on its list and price at zero, and if it has written off an adapter the vault stays exit-only. A first plug starts the limit's clock. The vault's own balance of the asset is added to `last` and sent to the portfolio. Emits `PortfolioSet` and `MaxRateSet`. |
 | `setMaxRate(maxRateBps)` | `DEFAULT_ADMIN_ROLE`, up to 1e9 basis points a year. `GUARDIAN_ROLE`, at or below the present rate. | Counts the value at the outgoing rate when a price can be used, then sets the limit on how fast the counted value may rise. Emits `MaxRateSet`. Anyone else gets `Gated4626Vault_Unauthorized(caller)`, and a rate above the ceiling `Gated4626Vault_RateTooHigh(maxRateBps)`. |
-| `setFeeModel(feeModel)` | `DEFAULT_ADMIN_ROLE` | Plugs or replaces the fee model. It needs a portfolio (`Gated4626Vault_NoPortfolio`) and a model attested as `FEE_MODEL`, and counts first. A first plug starts the fee clock, and starts the mark at the last counted price, or at par if that is lower. Emits `FeeModelSet`. |
+| `setFeeModel(feeModel)` | `DEFAULT_ADMIN_ROLE` | Plugs or replaces the fee model. It needs a portfolio (`Gated4626Vault_NoPortfolio`) and a model attested as `FEE_MODEL`, and counts first, so it refuses while no price can be dealt at (`Gated4626Vault_PriceNotFresh`, `test_ASwapWhileNoPriceCanBeUsedIsRefused`, `test_AFirstPlugWhileNoPriceCanBeUsedIsRefused`). A first plug starts the fee clock, and starts the mark at the last counted price, or at par if that is lower. Emits `FeeModelSet`. |
+| `accrue()` | Anyone | Counts the value and charges any fee due. With no portfolio it reverts with `Gated4626Vault_NoPortfolio`. |
 | `collectFees()` | Anyone, not while paused | Counts, then pays the fee model's `RECIPIENT()` the smaller of the fees owed and the portfolio's idle money, from the portfolio. Emits `FeesCollected`, unless there is nothing to pay. With no model it reverts with `Gated4626Vault_NoFeeModel`. |
 | `templateId()` | Anyone (read-only), directly on this contract | `keccak256('Gated4626Management')`, not the vault's. Through a vault, the same selector answers with the vault's own. |
 
@@ -86,7 +88,7 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 
 - **Fixed in the constructor, not looked up in a table.** A table of selectors an admin can edit would make adding a function an upgrade by another name, and the attested codehash would stop saying what a proxy runs. Here it does, down to the address.
 - **One deployment and one attestation.** Deploying the implementation creates the second contract, so the modules have no extra step and the council no extra kind of code to attest.
-- **Investor paths stay on the vault.** Deposits, redemptions, `accrue` and the views run there with no hand-off.
+- **Investor paths stay on the vault.** Deposits, redemptions and the views run there with no hand-off, apart from a deposit's write-off of lost fees.
 - **Management, as a group.** Their callers are the timelock, the guardian or an occasional caller paying out fees, so the extra gas of a hand-off falls on few calls.
 - **A shared parent for the layout and the counting.** Two copies of a storage struct, or of the count, could drift apart. One parent cannot.
 
@@ -95,16 +97,16 @@ Nothing changes this contract alone. An upgrade moves the proxy to a new impleme
 
 - **Two contracts to read as one.** This is `delegatecall` inside a UUPS implementation, a pattern OpenZeppelin does not ship, though the call itself is theirs. `npm run validate:upgrades` passes because the hand-off, the immutable, the constructor and the missing initializer carry `@custom:oz-upgrades-unsafe-allow` annotations: the tool is told to allow them, and does not prove them safe.
 - **An unreachable copy of the base.** Most of its code is the base token and the vault logic it inherits, and no vault can call that code's external functions.
-- **The counting is in both.** Deposits and withdrawals count the value on the vault, and three of the four functions count it here, so both contracts carry that code.
+- **The counting is in both.** Deposits and withdrawals count the value on the vault, and four of the five functions count it here, so both contracts carry that code.
 - **A larger deployment.** The vault's creation code carries this contract's. A test holds it under the 49,152 bytes that EIP-3860 allows (`test_WhenDeployed_TheVaultsWithASecondContractFitTheEip3860Limit`).
-- **Some gas on each hand-off.** Each of the four calls takes one more `delegatecall`. An investor's call takes none.
+- **Some gas on each hand-off.** Each of the five calls takes one more `delegatecall`, and so does a deposit that writes lost fees off. Any other investor's call takes none.
 - **No fix without an upgrade.** A bug here is fixed the way a bug in the vault is: through the timelock, to a newly attested implementation.
 - **Not reviewed.** No review has covered this contract, and nothing here has had an external audit.
 
 <a id="connected"></a>
 ## Connected to
 
-- [Gated4626Vault](Gated4626Vault.md): Creates this contract, names its four functions, and holds the state they act on.
+- [Gated4626Vault](Gated4626Vault.md): Creates this contract, names its five functions, and holds the state they act on.
 - [Gated4626Common](Gated4626Common.md): The storage and the counting the two contracts share.
 - [Portfolio](Portfolio.md): What `setPortfolio` plugs, and where `collectFees` pays from.
 - [FeeModel](FeeModel.md): What `setFeeModel` plugs, and whose recipient `collectFees` pays.

@@ -334,12 +334,13 @@ Further limits recorded during review:
   part of it from the holders who earned it, as with a fund that books its income in steps. Pricing a deposit at the
   higher of the counted value and the reading would let a high or manipulated reading set what a depositor pays, which
   is what the limit is there to stop.
-- **A 4626 whose counted value reaches nothing with shares left is closed to deposits for good.** A redemption can take
-  all of the counted value while share units remain, once the price is below about half par after falls that each
-  stayed under half. A deposit at a total of nothing would take whatever the portfolio still holds, and its money could
-  pay fees owed, so the vault becomes exit-only, as after a write-off, and its value grows again from one unit under the
-  limit, which the timelock can raise with `setMaxRate`. Pinned by
-  `Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_CountedToNothing`.
+- **A 4626 never counts nothing while `1e6` share units remain.** Below about half par, after falls that each stayed
+  under half, a redemption of all but a few share units would take all of the value counted; it pays one unit less, and
+  `maxWithdraw` says so. A fee leaves one unit counted too. So a deposit never buys at a total of nothing, which would
+  take what the portfolio still holds, and the only holder of an idle vault cannot close it. Fewer than `1e6` share
+  units count as none, so an entry into such a vault prices at par. Pinned by
+  `Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_CountedToNothing`, `Gated4626VaultPortfolio_FeeLeavesAUnit`
+  and `Gated4626VaultPortfolio_DustSupply`.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
   complete, the mark moves to the price after what a count actually charges, so a charge that rounds down moves it to the
@@ -420,6 +421,11 @@ Further limits recorded during review:
   balance before and after, so an asset that keeps a fee on transfer would leave a distribution short, and its last
   claims would be paid from another distribution of the same asset or fail. A distribution's asset must move what it is
   asked to move. `sweep` with nothing left moves nothing and emits nothing.
+- **A funder the asset will not pay is swept around, by the token's agent.** The distributor is immutable, so a funder that
+  a blocklist or a gated asset refuses would leave the remainder there for good. After the expiry the token's
+  `AGENT_ROLE` sends it to another account with `recoverSweep`, which marks everything claimed first, as `sweep` does
+  (`Distributor.t.sol::Distributor_RecoverSweep`). The agent must not `forcedTransfer` a gated asset out of the
+  distributor: the distribution's books would not know, and a later sweep could take another distribution's money.
 - **A credential holds no country.** A record has qualification bits, a validity and a standing. A jurisdiction group is a
   bit (`Quals.US_PERSON`, `Quals.EEA`), which a token's `requireAny` and `forbidAny` already read, so an offering restriction
   needs no rule, and the attester publishes only what a policy needs. Whether an address with a credential is still personal
@@ -479,10 +485,10 @@ Further limits recorded during review:
   and the vault's portfolio cannot be replaced, until it pays; the council reads each target before attesting its adapter.
   The write-off is the timelock's and leaves the vault exit-only for good. Pinned by
   `test_AnAdapterOverATargetThatStopsPayingCanBeWrittenOff` and `test_APricedAdapterThatCannotPayWhatItIsWorthCanBeWrittenOff`.
-- **On a public mempool a donation can delay an adapter's removal.** `removeAdapter` needs a reported adapter empty to
-  the unit, so one unit sent to it just before a scheduled timelock call makes that call revert, and with it a
-  `migrateTo` in the same batch; the allocator brings the unit back and the call is scheduled again. On the `paris`
-  line's network, which has no public mempool, nobody sees the call before it runs.
+- **A donation can delay an adapter's removal.** `removeAdapter` needs a reported adapter empty to the unit, so one unit
+  sent to it before a scheduled timelock call runs makes that call revert, and with it a `migrateTo` in the same batch;
+  the allocator brings the unit back and the call is scheduled again. The timelock announces the call with
+  `CallScheduled` for its whole delay, so the window is the delay on any network, `paris`'s included.
 - **A pause stops money going out of a portfolio, not coming back.** While the vault is paused `Portfolio.allocate` and
   `GuardedAccount.execute` revert, and `deallocate` still works, for the guardian too. So a permission that pulls money back
   through `execute`, such as a target's `redeem`, waits for the unpause; no deployment profile grants one. Money a custodian
@@ -528,10 +534,12 @@ Further limits recorded during review:
   rule list holds `EncumbranceRule` with either (`governance.test.ts`). A token that needs both a minimum and liens uses
   the `LienVault`, which judges the holder's remainder at the pledge.
 - **A frozen amount and a lien never overlap.** A holder pledges at most its balance less what it has pledged and what is
-  frozen, and `EncumbranceRule` keeps its balance at or above both together for every kind but FORCED. So a holder cannot
-  leave a lender a lien on frozen tokens, and cannot pledge frozen tokens to stand in the burner's way. A freeze the
-  agent sets later over pledged tokens stops a seizure of that lien until it is lowered: the agent's decision
-  (`LienAgent.t.sol::test_AFreezeOverPledgedTokensStopsTheSeizureUntilLowered`).
+  frozen, and `EncumbranceRule` keeps its balance at or above both together for every kind, FORCED included. So a holder
+  cannot leave a lender a lien on frozen tokens, cannot pledge frozen tokens to stand in the burner's way, and an
+  enforcement move of free tokens, which the base takes before frozen ones, cannot leave the freeze over pledged tokens:
+  the agent lowers the freeze first, or cancels the lien (`test_AnEnforcementMoveCannotSlideAFreezeOntoPledgedTokens`). A
+  freeze the agent sets later over pledged tokens stops a seizure of that lien until it is lowered: the agent's decision
+  (`LienAgent.t.sol::test_AFreezeOverPledgedTokensStopsTheSeizureUntilLowered`). A move of nothing is not judged.
 - **The lien vault has no sweep.** Tokens that reach it outside a pledge, a transfer by mistake or a distribution credited
   to the vault as the holder of record, stay there: no function pays out the balance above the liens. A distribution's
   list must credit pledgors from the liens. A sweep would add a function to `ILienVault`, which stays frozen.
@@ -570,7 +578,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `IntentSettledUpgradeable` `executeTransfer` | `reentrancy-events` | Same as above |
 | `PolicyGatedERC20Upgradeable` `canTransferWithReason`, `canTransfer`; `PolicyGatedCoreUpgradeable` `_accountAllowed` | `incorrect-equality` | Compares a reason code with a constant, not a balance |
 | `Gated4626Management.collectFees` | `incorrect-equality` | Returns early when there is nothing to pay; money sent to make the amount non-zero only has the fees paid from it |
-| `Distributor.sweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
+| `Distributor` `sweep`, `recoverSweep` | `incorrect-equality` | Returns early when nothing is left; the amount is the distribution's own total less its own claims, which no transfer to the contract changes |
 | `Gated721` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
 | `Gated721` `canTransfer`, `canTransferWithReason`, `_move` | `incorrect-equality` | Compares a reason code, or a movement kind, with a constant, not a balance |
 | `Gated1155` `forcedTransfer` | `reentrancy-events` | Same as the base's `forcedTransfer` |
@@ -591,7 +599,7 @@ Inline suppressions (each carries its reason on the line above, in the source):
 | `SignedExit` | `reentrancy-events`, `calls-loop`, `unused-return` | What an exit or a claim delivered is known only after the vault's call, so its event follows it; an exit's nonce is spent before any call and a claim keeps no state. `claimFor` calls the vault for each controller on purpose, and a hostile vault gains nothing: the contract holds nothing. `requestRedeem` returns the aggregated request id, 0 |
 | `GuardedAccount` `execute` | `unused-return`, `reentrancy-events` | A permission is a timelock decision and the validator has judged the parameters, so what the call returns is not needed. Each call's event comes before that call, so in a batch it follows the earlier calls, which is the order they were made in |
 | `Gated4626Management` `collectFees`, `Gated4626Vault` `_withdraw` | `arbitrary-send-erc20` | The portfolio gave this vault an allowance at construction, for this; the recipient is the one the attested model names |
-| `Gated7540Vault` `_toSettlement`, `Gated4626Vault` `_toManagement` | `unused-return` | The functions handed to the second contract return nothing, and the target is the implementation's own immutable |
+| `Gated7540Vault` `_toSettlement`, `Gated4626Vault` `_toManagement`, `_writeOffLostFees` | `unused-return` | The functions handed to the second contract return nothing, and the target is the implementation's own immutable |
 | `SettlementWindowRule` | `weak-prng` | Calendar arithmetic on the timestamp, not randomness |
 | `ComplianceHook` `onInstall`, `setRules` | `reentrancy-no-eth`, `reentrancy-benign`, `reentrancy-events` | The list from the installation's data is stored after every rule has been told, on purpose: a rule may ask the previous policy for the list it held, and that policy can be this hook. A rule is attested and cannot re-enter: `onInstall` accepts only the token, which holds its reentrancy guard throughout, and `setRules`, which tells the rules it adds in the same order, only the token or its admin (`test_WhenTheSameHookIsInstalledWithANewList_TheRulesAreToldBeforeTheListIsStored`) |
 | `Portfolio` `_allocate`, `_deallocate` | `reentrancy-benign`, `reentrancy-events`, `reentrancy-balance` | The guard is held, the adapter is attested, and what the move changed can only be measured after the call: the balance read before it is the point of the comparison. A reentrant target is refused (`test_AReentrantTargetCannotAllocateAgainMidCall`) |

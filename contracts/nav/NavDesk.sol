@@ -163,6 +163,8 @@ contract NavDesk is INavDesk {
     address _feeModel
   ) external {
     _onlyRole(_DEFAULT_ADMIN_ROLE);
+    // A proposal froze the fee state; a plug, a swap or an unplug in its cooldown would be priced on another one.
+    if (_proposal.period != 0) revert NavDesk_ProposalPending();
     if (_feeModel != address(0)) {
       // View interfaces, compiled to STATICCALL: nothing re-enters before the writes below.
       // aderyn-ignore-next-line(reentrancy-state-change)
@@ -173,16 +175,23 @@ contract NavDesk is INavDesk {
       }
       if (feeModel == address(0)) {
         // In the batch that adopts, the mark and the clock taken from the old desk run on. Any other plug owes nothing
-        // for the time with no model: the mark rises to the price, never falls, and the fee clock starts.
+        // for the time with no model: the mark rises to the price, never falls, and the fee clock starts. With no shares
+        // nothing is anyone's, and the mark starts at par.
         // The block of the adoption, not a balance.
         // slither-disable-next-line incorrect-equality
         bool _adopting = _feeClockAdoptedAt == block.timestamp;
         // Zero means no mark yet, not a balance.
         // slither-disable-next-line incorrect-equality
         if (!_adopting || mark == 0) {
+          // Of the dealing state, only the unclaimed shares count here.
           // aderyn-ignore-next-line(reentrancy-state-change)
-          uint256 _price = Math.max(IERC4626(VAULT).convertToAssets(_PRICE_SCALE), _PAR_MARK);
-          if (_price > mark) {
+          // slither-disable-next-line unused-return
+          (,, uint256 _unclaimed) = IGated7540Vault(VAULT).dealingState();
+          // aderyn-ignore-next-line(reentrancy-state-change)
+          bool _empty = IERC20(VAULT).totalSupply() + _unclaimed < _VIRTUAL_SHARES;
+          // aderyn-ignore-next-line(reentrancy-state-change)
+          uint256 _price = _empty ? _PAR_MARK : Math.max(IERC4626(VAULT).convertToAssets(_PRICE_SCALE), _PAR_MARK);
+          if (_empty || _price > mark) {
             mark = _price;
             _markMovedAt = uint64(block.timestamp);
             paidSinceMark = 0;
@@ -277,11 +286,11 @@ contract NavDesk is INavDesk {
     bytes32 _hash = hashOf(_p);
     delete _proposal;
     // With no model it froze no fee state, and a first plug since then must keep its own. A model always names a recipient.
-    // A period with no shares restarts a mark at par with or without one, unless a model plugged since keeps its own. A
-    // desk that never had a mark keeps none, so a later plug or adoption starts it.
-    // Zero here means no shares, no model and no mark, not balances.
+    // A period with no shares restarts a mark at par with or without a model; no plug can come in the cooldown. A desk
+    // that never had a mark keeps none, so a later plug or adoption starts it.
+    // Zero here means no shares and no mark, not balances.
     // slither-disable-next-line incorrect-equality
-    if (_p.feeRecipient != address(0) || (_p.nav == 0 && feeModel == address(0) && mark != 0)) {
+    if (_p.feeRecipient != address(0) || (_p.nav == 0 && mark != 0)) {
       mark = _p.mark;
       _markMovedAt = _p.markMovedAt.toUint64();
       paidSinceMark = _p.paidSinceMark;
@@ -340,7 +349,10 @@ contract NavDesk is INavDesk {
     // A desk that never charged has no mark to pass on, and a plug made here must keep its own.
     // aderyn-ignore-next-line(reentrancy-state-change)
     uint256 _oldMark = _old.mark();
-    if (_oldMark != 0) {
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    address _oldModel = _old.feeModel();
+    // A desk with its model off passes on no mark lower than one a plug in this batch set.
+    if (_oldMark != 0 && (_oldModel != address(0) || _oldMark >= mark)) {
       mark = _oldMark;
       // aderyn-ignore-next-line(reentrancy-state-change)
       _markMovedAt = _old.markMovedAt().toUint64();
@@ -348,8 +360,7 @@ contract NavDesk is INavDesk {
       paidSinceMark = _old.paidSinceMark();
     }
     // With its model off the old desk's fee clock stopped, and no fee is due for the time since.
-    // aderyn-ignore-next-line(reentrancy-state-change)
-    if (_old.feeModel() != address(0)) {
+    if (_oldModel != address(0)) {
       // aderyn-ignore-next-line(reentrancy-state-change)
       _lastFeeAt = _old.lastFeeAt().toUint64();
       _feeClockAdoptedAt = uint64(block.timestamp);

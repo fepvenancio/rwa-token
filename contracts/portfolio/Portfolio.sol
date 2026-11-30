@@ -108,6 +108,8 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     // A position already there counts at once, so it cannot come back from a write-off outside the caps.
     uint256 _allocation = _priced ? _plug.value() : 0;
     _addAllocation(_adapter, _allocation, IERC4626(VAULT).totalAssets());
+    // A position it brings changes the priced value, so a report struck before it does not count it twice.
+    if (_allocation != 0) ++moves;
     emit AdapterAdded(_adapter, _allocation);
   }
 
@@ -142,6 +144,7 @@ contract Portfolio is ReentrancyGuard, IPortfolio {
     if (!_plug.reported() && _plug.fresh() && _plug.liquid() >= _plug.value()) revert Portfolio_StillPriced(_adapter);
     uint256 _cleared = allocationOf[_adapter];
     writtenOff = true;
+    ++moves;
     _takeOff(_adapter);
     emit AdapterWrittenOff(_adapter, _cleared);
   }
