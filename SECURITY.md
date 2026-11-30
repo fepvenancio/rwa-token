@@ -330,6 +330,16 @@ Further limits recorded during review:
   that leaves fees uncollected in an adapter of an emptied vault bears a fall there that a depositor arrives during, a
   temporary one included. The recipient avoids it by collecting when a vault empties.
 - **Fees on a 4626 are charged on the counted value,** so a gain pays only once it has passed the rate limit, and a holder can drain idle money ahead of fees owed: `collectFees` pays what idle money allows, not while paused, and holders come first. A loss below the fees owed reads as zero. A fee model replaced with fees still owed pays them to the new model's recipient, so a timelock batch collects first.
+- **A deposit into a 4626 buys at the counted value,** so while a gain waits behind the rate limit a depositor buys a
+  part of it from the holders who earned it, as with a fund that books its income in steps. Pricing a deposit at the
+  higher of the counted value and the reading would let a high or manipulated reading set what a depositor pays, which
+  is what the limit is there to stop.
+- **A 4626 whose counted value reaches nothing with shares left is closed to deposits for good.** A redemption can take
+  all of the counted value while share units remain, once the price is below about half par after falls that each
+  stayed under half. A deposit at a total of nothing would take whatever the portfolio still holds, and its money could
+  pay fees owed, so the vault becomes exit-only, as after a write-off, and its value grows again from one unit under the
+  limit, which the timelock can raise with `setMaxRate`. Pinned by
+  `Gated4626VaultPortfolio.t.sol::Gated4626VaultPortfolio_CountedToNothing`.
 - **A management fee too small to pay a unit at each count is not paid.** Every count on a 4626 restarts the fee clock and the fee rounds down, so under one raw unit is lost per count, and only one count a block matters, as a second has no time to charge. For a dollar token with 6 decimals that is at most about 2.63 a year on 12-second blocks and 31.54 on 1-second ones. With 2 decimals it is a cent a block: anyone calling `accrue()` every 12 seconds keeps a fund of up to about 2.6 million at 1% a year from paying any management fee, at the cost of the gas. Holding the clock while the fee rounds to nothing is not the fix: the time would build up while the fund is small and be charged to whoever arrives next, in a run 8,219 on 10 million arriving after 1,000 raw units sat for 30 days, where 12 seconds of fee is 0.04. A product with a management fee on a low-decimal asset should take this into account. Pinned by `test_NewMoneyDoesNotPayForTimeBeforeItArrived` and `test_ACountThatRoundsToNoFeeStillRestartsTheClock`.
 - **A performance fee too small to pay a unit at a count is not paid.** Once the hurdle is cleared and any catch-up is
   complete, the mark moves to the price after what a count actually charges, so a charge that rounds down moves it to the
@@ -503,6 +513,10 @@ Further limits recorded during review:
   on a pledged token during a pause needs the unpause first, through the timelock. And it is refused to an account the
   fund would count as a new investor while the fund is full; a recovery account that already holds a class, or that the
   fund exempts, is not. Pinned by `LienVault.t.sol::test_NothingLeavesWhileTheTokenIsPaused`.
+- **A 4626's `maxRedeem` and `maxWithdraw` do not know a lien held by a `LienAgent`.** On a vault whose shares list
+  `EncumbranceRule`, a pledgor's `maxRedeem` and `maxWithdraw` count pledged shares, and a redemption of them reverts with
+  `ENCUMBERED`, as a redemption below a minimum position does. With the escrow (`LienVault`) the pledged shares are not
+  in the pledgor's balance, so the figures are exact.
 - **The lien vault has no sweep.** Tokens that reach it outside a pledge, a transfer by mistake or a distribution credited
   to the vault as the holder of record, stay there: no function pays out the balance above the liens. A distribution's
   list must credit pledgors from the liens. A sweep would add a function to `ILienVault`, which stays frozen.

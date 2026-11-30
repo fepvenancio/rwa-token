@@ -68,9 +68,14 @@ contract ERC4626Adapter is IERC4626Adapter {
     uint256 _assets
   ) external {
     if (msg.sender != PORTFOLIO) revert ERC4626Adapter_OnlyPortfolio(msg.sender);
-    // The portfolio measures what arrived; the shares burned are not needed.
+    // The whole value is taken by redeeming every share: a withdrawal of it, below a unit a share, can leave shares
+    // behind. The portfolio measures what arrived; what each call returns is not needed.
+    uint256 _shares = TARGET.balanceOf(address(this));
+    // The whole value as the target reads it, and anything else is a part: an exact match is the question.
+    // slither-disable-next-line incorrect-equality,unused-return
+    if (_assets == TARGET.previewRedeem(_shares)) TARGET.redeem(_shares, PORTFOLIO, address(this)); // aderyn-ignore(unchecked-return)
     // slither-disable-next-line unused-return
-    TARGET.withdraw(_assets, PORTFOLIO, address(this)); // aderyn-ignore(unchecked-return)
+    else TARGET.withdraw(_assets, PORTFOLIO, address(this)); // aderyn-ignore(unchecked-return)
   }
 
   /// @inheritdoc IAdapter

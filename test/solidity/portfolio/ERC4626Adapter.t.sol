@@ -170,3 +170,52 @@ contract ERC4626AdapterUnit_Reads is ERC4626AdapterUnitTest {
     assertTrue(_adapter.fresh(), 'a target that reports no liquidity can still be priced');
   }
 }
+
+/// @notice Taking out the whole value leaves no shares behind: shares worth less than a unit would stay on the target,
+///         and a feeder's minimum position can refuse a master's withdrawal that leaves them
+contract ERC4626AdapterUnit_FullExit is ERC4626AdapterUnitTest {
+  function testFuzz_AFullExitLeavesNoShares(
+    uint256 _assets,
+    uint256 _gain
+  ) external {
+    _assets = bound(_assets, 1, 1e18);
+    _gain = bound(_gain, 1, 1e18);
+    _allocate(_assets);
+    _asset.mint(address(_target), _gain);
+    _exitWhole();
+  }
+
+  /// @dev Below a unit a share, the shares a withdrawal burns for the whole value can fall short of all of them
+  function testFuzz_AFullExitAfterALossLeavesNoShares(
+    uint256 _assets,
+    uint256 _lost
+  ) external {
+    _assets = bound(_assets, 2, 1e18);
+    _lost = bound(_lost, 1, _assets - 1);
+    _allocate(_assets);
+    _target.lose(_lost);
+    _exitWhole();
+  }
+
+  function test_AFullExitAfterALossLeavesNoShares() external {
+    _allocate(10);
+    _target.lose(7);
+    _exitWhole();
+  }
+
+  function _exitWhole() internal {
+    uint256 _value = _adapter.value();
+    vm.prank(_portfolio);
+    _adapter.deallocate(_value);
+    assertEq(_asset.balanceOf(_portfolio), _value);
+    assertEq(_target.balanceOf(address(_adapter)), 0);
+  }
+
+  function test_APartExitLeavesTheRest() external {
+    _allocate(1000);
+    vm.prank(_portfolio);
+    _adapter.deallocate(400);
+    assertEq(_asset.balanceOf(_portfolio), 400);
+    assertEq(_adapter.value(), 600);
+  }
+}

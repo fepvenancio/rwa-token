@@ -172,16 +172,23 @@ contract NavDesk is INavDesk {
         revert NavDesk_FeeModelRefused(_feeModel);
       }
       if (feeModel == address(0)) {
+        // In the batch that adopts, the mark and the clock taken from the old desk run on. Any other plug owes nothing
+        // for the time with no model: the mark rises to the price, never falls, and the fee clock starts.
+        // The block of the adoption, not a balance.
+        // slither-disable-next-line incorrect-equality
+        bool _adopting = _feeClockAdoptedAt == block.timestamp;
         // Zero means no mark yet, not a balance.
         // slither-disable-next-line incorrect-equality
-        if (mark == 0) {
+        if (!_adopting || mark == 0) {
           // aderyn-ignore-next-line(reentrancy-state-change)
-          mark = Math.max(IERC4626(VAULT).convertToAssets(_PRICE_SCALE), _PAR_MARK);
-          _markMovedAt = uint64(block.timestamp);
+          uint256 _price = Math.max(IERC4626(VAULT).convertToAssets(_PRICE_SCALE), _PAR_MARK);
+          if (_price > mark) {
+            mark = _price;
+            _markMovedAt = uint64(block.timestamp);
+            paidSinceMark = 0;
+          }
         }
-        // In the batch that adopts, the clock taken from the old desk runs on from its last fee. Any other first plug
-        // starts it, as no fee was due while no model was plugged.
-        if (_feeClockAdoptedAt != block.timestamp) _lastFeeAt = uint64(block.timestamp);
+        if (!_adopting) _lastFeeAt = uint64(block.timestamp);
       }
     }
     feeModel = _feeModel;
@@ -270,7 +277,11 @@ contract NavDesk is INavDesk {
     bytes32 _hash = hashOf(_p);
     delete _proposal;
     // With no model it froze no fee state, and a first plug since then must keep its own. A model always names a recipient.
-    if (_p.feeRecipient != address(0)) {
+    // A period with no shares restarts a mark at par with or without one, unless a model plugged since keeps its own. A
+    // desk that never had a mark keeps none, so a later plug or adoption starts it.
+    // Zero here means no shares, no model and no mark, not balances.
+    // slither-disable-next-line incorrect-equality
+    if (_p.feeRecipient != address(0) || (_p.nav == 0 && feeModel == address(0) && mark != 0)) {
       mark = _p.mark;
       _markMovedAt = _p.markMovedAt.toUint64();
       paidSinceMark = _p.paidSinceMark;
@@ -535,8 +546,18 @@ contract NavDesk is INavDesk {
     address _feeModel = feeModel;
     if (_feeModel == address(0)) return;
     bool _moved;
+    // Priced as the vault prices a share, with its virtual unit and share units. On that value the model can answer a
+    // fee one unit above the gross, which is taken as all of it.
     (_p.fee, _p.mark, _moved, _p.paidSinceMark) = IFeeModel(_feeModel)
-      .quote(_gross, _supply, _p.mark, block.timestamp - _movedAt, block.timestamp - _lastFeeAt, _p.paidSinceMark);
+      .quote(
+        _gross + 1,
+        _supply + _VIRTUAL_SHARES,
+        _p.mark,
+        block.timestamp - _movedAt,
+        block.timestamp - _lastFeeAt,
+        _p.paidSinceMark
+      );
+    if (_p.fee > _gross) _p.fee = _gross;
     if (_moved) _p.markMovedAt = block.timestamp;
     _p.feeRecipient = IFeeModel(_feeModel).RECIPIENT();
   }

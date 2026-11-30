@@ -254,7 +254,7 @@ A product's pause is one check at the start of every balance movement, before th
 |  | `accrue`, `setPortfolio`, `setFeeModel`, `setMaxRate` | works: none checks the pause |
 | `Gated7540Vault` | `requestDeposit` | reverts `Gated7540Vault_ControllerNotEligible(PAUSED)` |
 |  | `requestRedeem` | reverts `ERC8473PolicyRejected(PAUSED)` |
-|  | `closePeriod` | works: a period can close during a pause |
+|  | `closePeriod` | reverts `EnforcedPause()`: the open period stays open, so its requests stay the agent's |
 |  | `settlePeriod` | reverts `EnforcedPause()` |
 |  | `rejectDepositRequest` | works: it moves the asset only, no shares |
 |  | `rejectRedeemRequest` | reverts `ERC8473PolicyRejected(PAUSED)`; the shares stay in escrow |
@@ -262,7 +262,8 @@ A product's pause is one check at the start of every balance movement, before th
 |  | `deposit`, `mint` (claims) | reverts `Gated7540Vault_ControllerNotEligible(PAUSED)` |
 |  | `redeem`, `withdraw` (claims) | reverts `EnforcedPause()` |
 |  | `setOperator` | works |
-| `NavDesk`, its vault paused | `closePeriod`, `propose`, `accept`, `cancel` | works: none checks the pause |
+| `NavDesk`, its vault paused | `closePeriod` | reverts `EnforcedPause()`, from the vault |
+|  | `propose`, `accept`, `cancel` | works: none checks the pause |
 |  | `execute` | reverts `EnforcedPause()`, from the vault; the proposal stays on the table |
 |  | `refundRequest`, `recoverRequest` | works for a deposit's refund and a recovery; a redemption's refund reverts `ERC8473PolicyRejected(PAUSED)` |
 | `Portfolio`, `GuardedAccount`, the vault paused | `Portfolio.allocate` | reverts `Portfolio_VaultPaused` |

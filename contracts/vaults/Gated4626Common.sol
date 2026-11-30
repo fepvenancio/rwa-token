@@ -105,23 +105,22 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     uint256 _counted,
     uint256 _supply
   ) internal {
-    {
-      uint256 _last = $.last;
-      if (!$.exitOnly && _fellTooFar(_counted, _last)) {
-        $.exitOnly = true;
-        emit IGated4626Vault.DepositsClosed(_counted, _last);
-      }
+    uint256 _last = $.last;
+    if (!$.exitOnly && _fellTooFar(_counted, _last, _supply)) {
+      $.exitOnly = true;
+      emit IGated4626Vault.DepositsClosed(_counted, _last);
     }
+    // A count that finds the value where it was keeps the limit's clock: on a small value the limit's step rounds to
+    // nothing, and a count every block would otherwise hold the value down for good.
+    if (_counted != _last) $.lastAt = uint64(block.timestamp);
     address _feeModel = $.feeModel;
     if (_feeModel == address(0)) {
       $.last = _counted;
-      $.lastAt = uint64(block.timestamp);
       emit IGated4626Vault.Accrued(_counted, 0);
       return;
     }
     (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) = _quoteFee($, _feeModel, _counted, _supply);
     $.last = _counted - _fee;
-    $.lastAt = uint64(block.timestamp);
     emit IGated4626Vault.Accrued(_counted, _fee);
     $.feesOwed += _fee;
     $.mark = _newMark;
@@ -135,7 +134,9 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
    * @dev Dealing stops when the price is not fresh, or when the value net of fees reads nothing although holders with
    *      at least `_VIRTUAL_SHARES` have a value counted (matching `Gated4626Adapter._targetDeals`). With no shares,
    *      or fewer share units than `_VIRTUAL_SHARES`, nothing is anyone's: `_counted` is zero so the next investor
-   *      buys at par. When no price is fresh, `_counted` is the last counted value
+   *      buys at par. When no price is fresh, `_counted` is the last counted value. The value is read before the
+   *      freshness, so a read that ran out of gas inside leaves too little for a fresh answer. A counted value of nothing
+   *      with shares left grows again from one unit, under the limit
    * @param $ The vault's storage
    * @param _portfolio The plugged portfolio
    * @return _stopped True when no usable price can be dealt at
@@ -147,10 +148,10 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
     IPortfolio _portfolio
   ) internal view returns (bool _stopped, uint256 _counted, uint256 _supply) {
     uint256 _last = $.last;
-    if (!_priceFresh(_portfolio)) return (true, _last, 0);
     _supply = totalSupply();
+    uint256 _priced = _supply < _VIRTUAL_SHARES ? 0 : _pricedValue(_portfolio);
+    if (!_priceFresh(_portfolio)) return (true, _last, 0);
     if (_supply < _VIRTUAL_SHARES) return (false, 0, _supply);
-    uint256 _priced = _pricedValue(_portfolio);
     uint256 _owed = $.feesOwed;
     if (_priced <= _owed) return (_last != 0, 0, _supply);
     uint256 _net;
@@ -158,8 +159,9 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
       _net = _priced - _owed;
     }
     uint256 _lastAt = $.lastAt;
-    uint256 _limit = block.timestamp > _lastAt && _last != 0
-      ? _last + Math.mulDiv(_last, $.maxRateBps * (block.timestamp - _lastAt), _RATE_DENOMINATOR)
+    uint256 _base = _last == 0 ? 1 : _last;
+    uint256 _limit = block.timestamp > _lastAt
+      ? _base + Math.mulDiv(_base, $.maxRateBps * (block.timestamp - _lastAt), _RATE_DENOMINATOR)
       : _last;
     _counted = Math.min(_net, _limit);
   }
@@ -183,7 +185,10 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   }
 
   /**
-   * @notice Quotes the fee model on a counted value
+   * @notice Quotes the fee model on a counted value, priced as the vault prices a share
+   * @dev The model is given the value and the supply with the virtual shares' unit and share units, so its price is
+   *      the vault's and the mark's. On that value it can answer a fee one unit above what is counted, which is taken
+   *      as all of it
    * @param $ The vault's storage
    * @param _feeModel The fee model, known non-zero
    * @param _counted The value counted before fees
@@ -201,7 +206,15 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   ) internal view returns (uint256 _fee, uint256 _newMark, bool _markMoved, uint256 _paidSince) {
     if (_supply < _VIRTUAL_SHARES) return (0, _PAR_MARK, true, 0);
     (_fee, _newMark, _markMoved, _paidSince) = IFeeModel(_feeModel)
-      .quote(_counted, _supply, $.mark, block.timestamp - $.markMovedAt, block.timestamp - $.lastFeeAt, $.paidSinceMark);
+      .quote(
+        _counted + 1,
+        _supply + _VIRTUAL_SHARES,
+        $.mark,
+        block.timestamp - $.markMovedAt,
+        block.timestamp - $.lastFeeAt,
+        $.paidSinceMark
+      );
+    if (_fee > _counted) _fee = _counted;
   }
 
   /**
@@ -238,18 +251,21 @@ abstract contract Gated4626Common is ERC4626Upgradeable, GatedVaultBase {
   }
 
   /**
-   * @notice Whether a value counted now is less than half of the last, with holders who bore it. Someone depositing at that
-   *         price would take part of any recovery from them, as after a write-off. Zero is no such value: it means no shares,
-   *         which nobody bore, or a read of nothing, which a count does not write
+   * @notice Whether a value counted now is less than half of the last, with holders who bore it, or the last is nothing
+   *         while shares remain. Someone depositing at that price would take part of any recovery from them, as after a
+   *         write-off. A value counted now of zero is no such fall: it means no shares, which nobody bore, or a read of
+   *         nothing, which a count does not write
    * @param _counted The value counted now
    * @param _last The value last counted
+   * @param _supply The share supply
    * @return _fell True when it is
    */
   function _fellTooFar(
     uint256 _counted,
-    uint256 _last
+    uint256 _last,
+    uint256 _supply
   ) internal pure returns (bool _fell) {
-    _fell = _counted != 0 && _counted * 2 < _last;
+    _fell = (_counted != 0 && _counted * 2 < _last) || (_last == 0 && _supply >= _VIRTUAL_SHARES);
   }
 
   /**

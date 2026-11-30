@@ -98,8 +98,11 @@ export function productModule(product: Product, lienVault = false) {
       // Every adapter names its own risk id, and the caps are set against that.
       const install = (template: "GuardedAccount" | "ERC4626Adapter", name: string, caps: Caps) => {
         const adapter = m.contractAt(template, p(name), { id: name });
-        const added = m.call(portfolio, "addAdapter", [adapter], { id: `add_${name}`, after: [deployed] });
         const riskId = m.staticCall(adapter, "RISK_ID", [], 0, { id: `risk_${name}` });
+        // Caps first, with no relative cap: a position already in the adapter counts when it is added, against a vault
+        // that may count nothing yet. The relative cap the profile names follows.
+        const opened = m.call(portfolio, "setCaps", [riskId, caps.absoluteCap, 10_000], { id: `open_${name}`, after: [deployed] });
+        const added = m.call(portfolio, "addAdapter", [adapter], { id: `add_${name}`, after: [opened] });
         configured.push(added, m.call(portfolio, "setCaps", [riskId, caps.absoluteCap, caps.relativeCapBps], { id: `caps_${name}`, after: [added] }));
         return adapter;
       };

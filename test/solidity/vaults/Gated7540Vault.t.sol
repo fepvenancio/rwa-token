@@ -450,6 +450,16 @@ contract Gated7540VaultUnit_Periods is Gated7540VaultUnitTest {
     _vault.settlePeriod(0, 0, _cash, address(0), type(uint256).max);
   }
 
+  /// @dev While its period is open a request stays the agent's to reject or recover at once; a close would hand it to
+  ///      the settler
+  function test_WhenPaused_ClosingReverts() external {
+    vm.prank(_guardian);
+    _vault.pause();
+    vm.expectRevert(Pausable.EnforcedPause.selector);
+    vm.prank(_settler);
+    _vault.closePeriod();
+  }
+
   function test_AWholeCycle() external {
     _requestDeposit(_alice, 1000);
     assertEq(_vault.claimableDepositRequest(0, _alice), 0);

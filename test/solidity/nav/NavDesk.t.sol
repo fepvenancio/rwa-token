@@ -1017,6 +1017,33 @@ contract NavDesk_Fees is NavDeskTest {
     assertEq(_desk.lastFeeAt(), _at);
   }
 
+  /// @dev No fee is due for gains made while no model was plugged, so a plug above the mark raises it to the price
+  function test_APlugAgainAboveTheMarkRaisesIt() external {
+    _plug();
+    uint256 _first = _desk.mark();
+    _desk.setFeeModel(address(0));
+    _settleAt(2000e6);
+    vm.warp(block.timestamp + 1 days);
+    _plug();
+    assertGt(_desk.mark(), _first);
+    assertEq(_desk.mark(), _vault.convertToAssets(1e18));
+    assertEq(_desk.markMovedAt(), block.timestamp);
+    assertEq(_desk.paidSinceMark(), 0);
+  }
+
+  /// @dev A model turned off and on again after a loss cannot lower the high-water mark
+  function test_APlugAgainBelowTheMarkKeepsIt() external {
+    _plug();
+    uint256 _first = _desk.mark();
+    uint256 _movedAt = _desk.markMovedAt();
+    _desk.setFeeModel(address(0));
+    _settleAt(500e6);
+    vm.warp(block.timestamp + 1 days);
+    _plug();
+    assertEq(_desk.mark(), _first);
+    assertEq(_desk.markMovedAt(), _movedAt);
+  }
+
   function test_UnpluggingStopsTheFee() external {
     _plug();
     _desk.setFeeModel(address(0));
@@ -1967,5 +1994,93 @@ contract NavDesk_RedemptionGate is NavDeskTest {
     assertEq(_next.redemptionGate(), _TENTH);
     _next.setRedemptionGate(0);
     assertEq(_next.redemptionGate(), 0);
+  }
+}
+
+/// @notice A period struck with no shares restarts the mark at par also when no model is plugged, so a later plug does
+///         not start from a mark the new investors never had
+contract NavDesk_NoSharesAndNoModel is NavDeskTest {
+  uint256 internal constant _PAR_MARK = 1e12;
+  uint256 internal constant _IN = 1000e6;
+
+  function _claim(
+    address _who
+  ) internal returns (uint256 _shares) {
+    _shares = _vault.maxMint(_who);
+    vm.prank(_who);
+    _vault.mint(_shares, _who, _who);
+  }
+
+  function test_TheMarkRestartsAtParWithNoModel() external {
+    FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _desk.setFeeModel(address(_model));
+    _request(_alice, _IN);
+    _deal(0);
+    uint256 _shares = _claim(_alice);
+    _deal(2 * _IN);
+    assertGt(_desk.mark(), _PAR_MARK);
+
+    _desk.setFeeModel(address(0));
+    vm.prank(_alice);
+    _vault.requestRedeem(_shares, _alice, _alice);
+    _deal(2 * _IN);
+    assertEq(_vault.totalSupply(), 0);
+
+    _request(_bob, _IN);
+    _deal(5);
+    assertEq(_desk.mark(), _PAR_MARK);
+    assertEq(_desk.paidSinceMark(), 0);
+  }
+
+  /// @dev A model plugged in the cooldown keeps the mark and clock its plug set
+  function test_AModelPluggedInTheCooldownKeepsItsOwn() external {
+    _request(_alice, _IN);
+    _close();
+    _propose(0);
+    _accept();
+    FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _desk.setFeeModel(address(_model));
+    uint256 _mark = _desk.mark();
+    uint256 _movedAt = _desk.markMovedAt();
+    vm.warp(block.timestamp + _COOLDOWN);
+    _desk.execute();
+    assertEq(_desk.mark(), _mark);
+    assertEq(_desk.markMovedAt(), _movedAt);
+  }
+}
+
+/// @notice The fee model prices as the vault does, with its virtual shares
+contract NavDesk_FeesOnAFewShares is NavDeskTest {
+  function setUp() public override {
+    super.setUp();
+    _request(_alice, 1);
+    _deal(0);
+    vm.prank(_alice);
+    _vault.mint(_PAR, _alice, _alice);
+    assertEq(_vault.totalSupply(), _PAR);
+    _deal(1e6);
+  }
+
+  function test_NoPerformanceFeeOnAGainNobodyMade() external {
+    FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _desk.setFeeModel(address(_model));
+    _close();
+    _propose(1e6);
+    assertEq(_desk.proposal().fee, 0);
+  }
+
+  /// @dev At the highest management rate and the cap on age the model can answer the whole of what it is given
+  function test_AFeeAsLargeAsTheValueIsAZeroNavNotAPanic() external {
+    FeeModel _model = new FeeModel(makeAddr('recipient'), 500, 0, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _desk.setFeeModel(address(_model));
+    vm.warp(block.timestamp + 25 * 365 days);
+    _desk.closePeriod();
+    vm.expectRevert(INavDesk.NavDesk_ZeroNav.selector);
+    vm.prank(_reporter);
+    _desk.propose(1e6, _REPORT, block.timestamp, 0);
   }
 }
