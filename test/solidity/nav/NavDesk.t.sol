@@ -1060,6 +1060,22 @@ contract NavDesk_Fees is NavDeskTest {
     assertEq(_desk.markMovedAt(), _movedAt);
   }
 
+  /// @dev After an adoption in the same batch, a plug made first keeps its higher mark against an old desk whose model
+  ///      was off
+  function test_AnAdoptionKeepsAHigherMarkAPlugSet() external {
+    _plug();
+    uint256 _old = _desk.mark();
+    _desk.setFeeModel(address(0));
+    _settleAt(2000e6);
+    vm.warp(block.timestamp + 1 days);
+    NavDesk _next = new NavDesk(address(_vault), _custodian, _LENGTH, _COOLDOWN, _MAX_AGE);
+    _next.setFeeModel(address(_model));
+    uint256 _higher = _next.mark();
+    assertGt(_higher, _old);
+    _next.adopt(address(_desk));
+    assertEq(_next.mark(), _higher);
+  }
+
   function test_UnpluggingStopsTheFee() external {
     _plug();
     _desk.setFeeModel(address(0));
@@ -1100,6 +1116,7 @@ contract NavDesk_Fees is NavDeskTest {
     _propose(1000e6);
     uint256 _frozen = _desk.proposal().fee;
     _accept();
+    vm.expectRevert(INavDesk.NavDesk_ProposalPending.selector);
     _desk.setFeeModel(address(0));
     vm.warp(block.timestamp + _COOLDOWN);
     _desk.execute();
@@ -1193,25 +1210,19 @@ contract NavDesk_Fees is NavDeskTest {
   }
 
   /// @dev The proposal froze no mark, as there was no model. Writing that over the plug's would charge principal
-  function test_AFirstPlugDuringACooldownKeepsItsMarkAndChargesNoPrincipal() external {
+  /// @dev A plug, an unplug or a swap waits until nothing is on the table: the proposal froze its fee state
+  function test_NoModelIsPluggedOrSwappedWhileAProposalIsOnTheTable() external {
     _close();
     _propose(1000e6);
+    vm.expectRevert(INavDesk.NavDesk_ProposalPending.selector);
+    _desk.setFeeModel(address(_model));
     _accept();
-    _plug();
-    uint256 _mark = _desk.mark();
-    uint256 _at = block.timestamp;
+    vm.expectRevert(INavDesk.NavDesk_ProposalPending.selector);
+    _desk.setFeeModel(address(_model));
     vm.warp(block.timestamp + _COOLDOWN);
     _desk.execute();
-    assertEq(_desk.mark(), _mark);
-    assertEq(_desk.markMovedAt(), _at);
-    assertEq(_desk.lastFeeAt(), _at);
-    assertEq(_asset.balanceOf(_recipient), 0);
-
-    // An unchanged value pays a day's management fee, and no performance fee.
-    _close();
-    _propose(1000e6);
-    assertLt(_desk.proposal().fee, 100e3);
-    assertEq(_desk.proposal().mark, _mark);
+    _plug();
+    assertEq(_desk.feeModel(), address(_model));
   }
 
   /// @dev The same numbers on a later report are another price: the staleness check runs from the report's date
@@ -2044,6 +2055,23 @@ contract NavDesk_NoSharesAndNoModel is NavDeskTest {
     _vault.mint(_shares, _who, _who);
   }
 
+  /// @dev A plug with no shares starts the mark at par, whatever price the vault last struck
+  function test_APlugWithNoSharesStartsAtPar() external {
+    FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
+    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
+    _request(_alice, _IN);
+    _deal(0);
+    uint256 _shares = _claim(_alice);
+    _deal(2 * _IN);
+    vm.prank(_alice);
+    _vault.requestRedeem(_shares, _alice, _alice);
+    _deal(2 * _IN);
+    assertEq(_vault.totalSupply(), 0);
+    assertGt(_vault.convertToAssets(1e18), _PAR_MARK);
+    _desk.setFeeModel(address(_model));
+    assertEq(_desk.mark(), _PAR_MARK);
+  }
+
   function test_TheMarkRestartsAtParWithNoModel() external {
     FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
     _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
@@ -2064,23 +2092,6 @@ contract NavDesk_NoSharesAndNoModel is NavDeskTest {
     _deal(5);
     assertEq(_desk.mark(), _PAR_MARK);
     assertEq(_desk.paidSinceMark(), 0);
-  }
-
-  /// @dev A model plugged in the cooldown keeps the mark and clock its plug set
-  function test_AModelPluggedInTheCooldownKeepsItsOwn() external {
-    _request(_alice, _IN);
-    _close();
-    _propose(0);
-    _accept();
-    FeeModel _model = new FeeModel(makeAddr('recipient'), 0, 2000, 0, false);
-    _registry.attest(address(_model).codehash, IPolicyRegistry.AttestKind.FEE_MODEL, '');
-    _desk.setFeeModel(address(_model));
-    uint256 _mark = _desk.mark();
-    uint256 _movedAt = _desk.markMovedAt();
-    vm.warp(block.timestamp + _COOLDOWN);
-    _desk.execute();
-    assertEq(_desk.mark(), _mark);
-    assertEq(_desk.markMovedAt(), _movedAt);
   }
 }
 

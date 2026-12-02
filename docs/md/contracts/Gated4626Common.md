@@ -26,7 +26,7 @@ What [Gated4626Vault](Gated4626Vault.md) and [Gated4626Management](Gated4626Mana
 | `_accrue()` | Brings the counted value up to date and charges any fee. It does nothing with no portfolio or while no price can be used. |
 | `_counting()` | The value to count now, the fee due on it, and the mark and `paidSinceMark` after that fee. It writes nothing. `totalAssets()` reads it, and `_accrue()` writes what it returns. |
 | `_dealingStopped()` | Whether no price can be used, which stops deposits and withdrawals: the portfolio's price cannot be read, or the value net of fees reads nothing while `1e6` share units or more exist. |
-| `_fellTooFar(counted)` | Whether a value counted now is above zero and less than half of `last`, or `last` is zero while `1e6` share units or more exist. |
+| `_fellTooFar(counted)` | Whether a value counted now is above zero and less than half of `last`. |
 | `_priceFresh(portfolio)`, `_pricedValue(portfolio)`, `_writtenOff(portfolio)` | The portfolio's `priceFresh()`, `pricedValue()` and `writtenOff()`, each read in one place. |
 | `_getGated4626Storage()` | The pointer to that storage. |
 | `decimals()`, `_update`, `_decimalsOffset()` | The overrides the inheritance needs. `decimals()` is the vault's, the asset's plus the offset. `_update` is the base token's, so every share movement goes through the policy. `_decimalsOffset()` returns 6. |
@@ -78,7 +78,7 @@ with a fee model:
 - **A gain counts once in a block.** A count sets `lastAt` to now, so the limit of a second count in the same block is `last` itself (`test_NoGainCountsAgainInTheSameBlock`). A loss is under the limit, so it counts at once (`test_ALossCountsAtOnce`).
 - **Dealing stops in two cases.** `_dealingStopped()` is false with no portfolio and true while `priceFresh()` is false. Otherwise it is true when `1e6` share units or more exist and `pricedValue()` is at or below `feesOwed`. A count then writes nothing, so the value can come back (`test_AReadOfNothingIsNotWrittenDownAndDealingStops`).
 - **Under `1e6` share units nothing is anyone's.** The count is zero and the mark returns to par (`test_WithNoSharesNothingCounts`).
-- **A fall of more than half is stored by the count that finds it.** A count of zero is no such fall: it means no shares, or a read of nothing, which a count does not write (`test_AFallOfMoreThanHalfClosesDepositsForGood`, `test_AFallOfExactlyHalfLeavesDepositsOpen`). A last count of zero with `1e6` share units or more closes deposits the same way: a redemption took the whole value below about half par (`Gated4626VaultPortfolio_CountedToNothing`).
+- **A fall of more than half is stored by the count that finds it.** A count of zero is no such fall: it means no shares, or a read of nothing, which a count does not write (`test_AFallOfMoreThanHalfClosesDepositsForGood`, `test_AFallOfExactlyHalfLeavesDepositsOpen`). A count of nothing with `1e6` share units or more cannot happen: a redemption leaves one unit counted, and a fee leaves one unit too (`Gated4626VaultPortfolio_CountedToNothing`, `Gated4626VaultPortfolio_FeeLeavesAUnit`).
 - **Both contracts count the same way.** On the vault, `deposit`, `mint`, `withdraw`, `redeem` and `accrue` call `_accrue()`. In the second contract, `setMaxRate`, `setFeeModel` and `collectFees` do.
 
 <a id="connected"></a>

@@ -100,6 +100,15 @@ interface IDistributor {
    */
   event DistributionSwept(uint256 indexed _id, uint256 _amount);
 
+  /**
+   * @notice Emitted when the token's agent sends what is unclaimed to another account, after the expiry
+   * @param _id The distribution
+   * @param _to Who received it
+   * @param _amount What it received
+   * @param _agent The agent
+   */
+  event DistributionSweepRecovered(uint256 indexed _id, address indexed _to, uint256 _amount, address _agent);
+
   /*///////////////////////////////////////////////////////////////
                             ERRORS
   //////////////////////////////////////////////////////////////*/
@@ -216,6 +225,20 @@ interface IDistributor {
    */
   function sweep(
     uint256 _id
+  ) external;
+
+  /**
+   * @notice Sends what is unclaimed to an account the token's agent names, after the expiry
+   * @dev The token's `AGENT_ROLE`, asked at call time. The path when the asset will not pay the funder back, as a token
+   *      that refuses it or a blocklist: the distributor is immutable, so without it the remainder would stay here for
+   *      good. Marks everything claimed before it pays, as `sweep` does; with nothing left it moves nothing. Reverts
+   *      for a distribution not approved, before the expiry, or a zero account
+   * @param _id The distribution
+   * @param _to Who receives it
+   */
+  function recoverSweep(
+    uint256 _id,
+    address _to
   ) external;
 
   /*///////////////////////////////////////////////////////////////

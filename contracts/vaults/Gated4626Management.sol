@@ -18,11 +18,12 @@ import {Gated4626Common} from 'contracts/vaults/Gated4626Common.sol';
 /**
  * @title Gated4626Management
  * @notice The management functions of `Gated4626Vault`, as specified in `IGated4626Vault`: plugging a portfolio, the
- *         rate limit, the fee model and paying fees. The vault's named functions hand these calls here by delegatecall,
- *         so they run on the vault's storage, with its caller
+ *         rate limit, the fee model, counting and paying fees, and the write-off of lost fees on a deposit into a vault
+ *         with no shares. The vault's named functions hand these calls here by delegatecall, so they run on the vault's
+ *         storage, with its caller
  * @dev Created by the vault implementation's constructor, so the implementation's attested codehash pins its address. It
- *      inherits the base for its internals. The vault forwards only these four selectors, so the base's external
- *      functions in this contract cannot be reached from a proxy. Reached directly it has its own empty storage: nobody
+ *      inherits the base for its internals. The vault forwards only these five selectors, and calls the write-off from
+ *      its own deposit, so the base's external functions in this contract cannot be reached from a proxy. Reached directly it has its own empty storage: nobody
  *      holds a role on it, nobody can be granted one, it has no initializer that could change that, it has no asset and
  *      no policy, and it holds no money
  * @custom:oz-upgrades-unsafe-allow missing-initializer
@@ -116,6 +117,11 @@ contract Gated4626Management is Gated4626Common {
     // A view interface, compiled to STATICCALL: nothing re-enters before the writes below.
     // aderyn-ignore-next-line(reentrancy-state-change)
     _requireAttested(_feeModel, IPolicyRegistry.AttestKind.FEE_MODEL);
+    // The outgoing model is charged up to now first, and a first plug starts the mark at the value counted now, neither
+    // of which a count can do while no price can be dealt at.
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    (bool _stopped,,,) = _countAndCheck($, IPortfolio($.portfolio));
+    if (_stopped) revert IGated4626Vault.Gated4626Vault_PriceNotFresh();
     _accrue();
     if ($.feeModel == address(0)) {
       if ($.mark == 0) {
@@ -127,6 +133,49 @@ contract Gated4626Management is Gated4626Common {
     }
     $.feeModel = _feeModel;
     emit IGated4626Vault.FeeModelSet(_feeModel);
+  }
+
+  /**
+   * @notice Writes off the fees owed that the portfolio no longer holds, for a deposit into a vault with no shares
+   * @dev Reached only through the vault's own deposit, which has checked that there are no shares and that something is
+   *      owed; on this contract directly it reads its own storage, where nothing is owed. The value is read before the
+   *      freshness, as a count reads it: a read that ran out of gas inside is not fresh
+   */
+  function writeOffLostFees() external {
+    Gated4626Storage storage $ = _getGated4626Storage();
+    uint256 _owed = $.feesOwed;
+    IPortfolio _portfolio = IPortfolio($.portfolio);
+    // View interfaces, compiled to STATICCALL: nothing re-enters before the write below.
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    uint256 _backed = _pricedValue(_portfolio);
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    if (_owed > _backed && _priceFresh(_portfolio)) {
+      $.feesOwed = _backed;
+      emit IGated4626Vault.FeesWrittenOff(_owed, _backed);
+    }
+  }
+
+  /**
+   * @notice Counts the value for a deposit or a withdrawal on the vault, and answers whether dealing is stopped and the
+   *         supply the count used
+   * @dev Reached only through the vault's own deposits and withdrawals, which have checked that a portfolio is plugged;
+   *      on this contract directly it has no portfolio to read
+   * @return _stopped True when no price can be dealt at
+   * @return _supply The share supply the count used: zero below `_VIRTUAL_SHARES`
+   */
+  function countForDealing() external returns (bool _stopped, uint256 _supply) {
+    Gated4626Storage storage $ = _getGated4626Storage();
+    uint256 _counted;
+    uint256 _carry;
+    // aderyn-ignore-next-line(reentrancy-state-change)
+    (_stopped, _counted, _supply, _carry) = _countAndCheck($, IPortfolio($.portfolio));
+    if (!_stopped) _recordAccrual($, _counted, _supply, _carry);
+  }
+
+  /// @notice Brings the counted value up to date and charges any fee due, as `IGated4626Vault.accrue` specifies
+  function accrue() external {
+    if (_getGated4626Storage().portfolio == address(0)) revert IGated4626Vault.Gated4626Vault_NoPortfolio();
+    _accrue();
   }
 
   /// @notice Pays the fees owed to the fee model's recipient, as `IGated4626Vault.collectFees` specifies

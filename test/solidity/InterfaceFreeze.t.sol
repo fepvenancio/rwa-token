@@ -161,6 +161,7 @@ contract InterfaceFreezeTest is Test {
     // Re-pinned 2026-10-31 on owner instruction: dealing periods replace per-investor fulfilment.
     // Re-pinned 2026-11-02 on owner instruction: `SETTLEMENT_LOGIC` added (was 0xc6a5eee9), then the redemption gate:
     // `settlePeriod` takes a limit and `periodBook` added (was 0xa17876dd)
+    // Re-pinned 2026-11-30 on owner instruction (batch 2 of the review, M-5): `recoverDepositRequest`.
     assertEq(type(IGated7540Vault).interfaceId, bytes4(0x2461851f), 'IGated7540Vault');
     // Re-pinned 2026-11-02 on owner instruction: the redemption gate, which adds a field to the struct `hashOf` takes
     // (was 0x6d2f4b62)
@@ -168,12 +169,14 @@ contract InterfaceFreezeTest is Test {
     // Added 2026-11-29 on owner instruction: liens on tokens that stay with their holder
     assertEq(type(ILienAgent).interfaceId, bytes4(0xcfc36324), 'ILienAgent');
     assertEq(type(IEncumbranceRule).interfaceId, bytes4(0x4f86473d), 'IEncumbranceRule');
+    // Re-pinned 2026-11-30 on owner instruction (batch 2 of the review, M-5): `recoverDepositRequest`.
     assertEq(type(INavDesk).interfaceId, bytes4(0x957a7d80), 'INavDesk');
     assertEq(type(IOrderSettlement).interfaceId, bytes4(0xb48f6d63), 'IOrderSettlement');
     assertEq(type(ISignedEntry).interfaceId, bytes4(0x05cc4f78), 'ISignedEntry');
     assertEq(type(ISignedExit).interfaceId, bytes4(0x5ef9720f), 'ISignedExit');
     assertEq(type(ISupplyCapRule).interfaceId, bytes4(0x52c89ff1), 'ISupplyCapRule');
-    assertEq(type(IDistributor).interfaceId, bytes4(0xda4dcb2a), 'IDistributor');
+    // Re-pinned 2026-11-30 on owner instruction (batch 3 of the second review, M-6): `recoverSweep`.
+    assertEq(type(IDistributor).interfaceId, bytes4(0xd122a1a5), 'IDistributor');
     assertEq(type(IGuardedAccount).interfaceId, bytes4(0x30444861), 'IGuardedAccount');
     assertEq(type(ICallValidator).interfaceId, bytes4(0x9e8d53da), 'ICallValidator');
     assertEq(type(IERC20CallValidator).interfaceId, bytes4(0x4095b410), 'IERC20CallValidator');
@@ -282,6 +285,10 @@ contract InterfaceFreezeTest is Test {
     );
     assertEq(
       IDistributor.DistributionSwept.selector, 0x394babdfc435cd4ce1602316d1be5142c7f0880c34f5808b80c46111206c7106
+    );
+    assertEq(
+      IDistributor.DistributionSweepRecovered.selector,
+      0x00f92e1e373782ed8185bab43fe08a56934f36b14bd8e0824e8f36f2d77672d9
     );
     assertEq(ISignedEntry.EntryCancelled.selector, 0x112e0bf83077a00b180a2c526e1e40fd2b7ce442cc2bfb9c6d3510870ddf0e96);
     assertEq(ISignedEntry.EntryExecuted.selector, 0xb98db96ae7f09fd2003f14676b3a4f20fb1592e2f5adb29d28d14c116a594be0);

@@ -112,6 +112,10 @@ interface IGated4626Vault {
    */
   error Gated4626Vault_PortfolioRefused(address _portfolio);
 
+  /// @notice Thrown when a fee model is plugged or replaced while no price can be dealt at: the outgoing model cannot be
+  ///         charged up to now, and a first plug would start the mark at a stale count
+  error Gated4626Vault_PriceNotFresh();
+
   /**
    * @notice Thrown when a limit on counted gains is above the ceiling, which is there so the arithmetic cannot overflow
    * @param _maxRateBps The limit

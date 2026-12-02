@@ -25,8 +25,9 @@ import {Gated4626Management} from 'contracts/vaults/Gated4626Management.sol';
  * @title Gated4626Vault
  * @notice ERC-4626 vault whose shares are a policy-gated token, as specified in `IGated4626Vault`
  * @dev Deployed behind a UUPS proxy. Virtual shares with a decimals offset of 6 make first-depositor donation attacks
- *      unprofitable. Everything an investor calls runs here; plugging a portfolio, the rate limit, the fee model and
- *      paying fees are named here and run in `MANAGEMENT_LOGIC`
+ *      unprofitable. Everything an investor calls runs here; plugging a portfolio, the rate limit, the fee model,
+ *      counting and paying fees are named here and run in `MANAGEMENT_LOGIC`, as does the write-off of lost fees a
+ *      deposit makes
  */
 // No receive or payable function, and upgradeToAndCall rejects value: no ETH can enter (tests: *_Ether).
 // aderyn-ignore-next-line(contract-locks-ether)
@@ -99,9 +100,10 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   }
 
   /// @inheritdoc IGated4626Vault
+  // The target is MANAGEMENT_LOGIC, an immutable this implementation's constructor creates: no caller chooses it.
+  // aderyn-ignore-next-line(delegate-call-unchecked-address)
   function accrue() external {
-    if (_getGated4626Storage().portfolio == address(0)) revert Gated4626Vault_NoPortfolio();
-    _accrue();
+    _toManagement();
   }
 
   /// @inheritdoc IGated4626Vault
@@ -195,7 +197,7 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _owner
   ) public override(ERC4626Upgradeable) returns (uint256 _shares) {
     (uint256 _maxShares, uint256 _total, uint256 _supply) = _prepareExit(_owner);
-    uint256 _maxAssets = _toAssets(_maxShares, _total, _supply, Math.Rounding.Floor);
+    uint256 _maxAssets = _withdrawable(_maxShares, _total, _supply);
     if (_assets > _maxAssets) revert ERC4626ExceededMaxWithdraw(_owner, _assets, _maxAssets);
     _shares = _toShares(_assets, _total, _supply, Math.Rounding.Ceil);
     _withdraw(_msgSender(), _receiver, _owner, _assets, _shares);
@@ -213,6 +215,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     (uint256 _maxShares, uint256 _total, uint256 _supply) = _prepareExit(_owner);
     if (_shares > _maxShares) revert ERC4626ExceededMaxRedeem(_owner, _shares, _maxShares);
     _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Floor);
+    // The redeemer gives up at most one unit, so the value counted is never nothing while share units remain.
+    if (_takesAll(_assets, _shares, _total, _supply)) _assets = _total - 1;
     _withdraw(_msgSender(), _receiver, _owner, _assets, _shares);
   }
 
@@ -266,13 +270,26 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
 
   /**
    * @inheritdoc ERC4626Upgradeable
-   * @dev Derived from `maxRedeem` rounding down, so it never promises more than `withdraw` can burn
+   * @dev Derived from `maxRedeem` rounding down, so it never promises more than `withdraw` can burn, and one unit less
+   *      than all of the value counted while `1e6` share units would remain
    */
   function maxWithdraw(
     address _owner
   ) public view override returns (uint256 _maxAssets) {
     (uint256 _maxShares, uint256 _total, uint256 _supply) = _maxExit(_owner, true);
-    _maxAssets = _toAssets(_maxShares, _total, _supply, Math.Rounding.Floor);
+    _maxAssets = _withdrawable(_maxShares, _total, _supply);
+  }
+
+  /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev What `redeem` pays: one unit less than all of the value counted when that would leave `1e6` share units or more
+   */
+  function previewRedeem(
+    uint256 _shares
+  ) public view override returns (uint256 _assets) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _assets = _toAssets(_shares, _total, _supply, Math.Rounding.Floor);
+    if (_takesAll(_assets, _shares, _total, _supply)) _assets = _total - 1;
   }
 
   /// @inheritdoc PolicyGatedERC20Upgradeable
@@ -302,13 +319,12 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     Gated4626Storage storage $ = _getGated4626Storage();
     address _portfolio = $.portfolio;
     super._deposit(_caller, _receiver, _assets, _shares);
-    if (_portfolio == address(0)) return;
+    // A deposit of nothing sends nothing and moves nothing.
+    if (_portfolio == address(0) || _assets < 1) return;
     IERC20(asset()).safeTransfer(_portfolio, _assets);
     // Counted last, once the money is where the count looks for it. Credited before the pull, an asset that calls its
     // sender back would let a count run in between and write the deposit off again.
     $.last += _assets;
-    // The money it adds earns nothing under the limit for time before it arrived.
-    $.lastAt = uint64(block.timestamp);
   }
 
   /**
@@ -337,6 +353,43 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
   }
 
   /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev On the total and the supply the entries and exits price at, so the previews and conversions agree with them
+   */
+  function _convertToShares(
+    uint256 _assets,
+    Math.Rounding _rounding
+  ) internal view override returns (uint256 _shares) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _shares = _toShares(_assets, _total, _supply, _rounding);
+  }
+
+  /**
+   * @inheritdoc ERC4626Upgradeable
+   * @dev On the total and the supply the entries and exits price at
+   */
+  function _convertToAssets(
+    uint256 _shares,
+    Math.Rounding _rounding
+  ) internal view override returns (uint256 _assets) {
+    (uint256 _total, uint256 _supply) = _pricing();
+    _assets = _toAssets(_shares, _total, _supply, _rounding);
+  }
+
+  /**
+   * @notice Counts the value for a deposit or a withdrawal, in the second contract
+   * @return _stopped True when no price can be dealt at
+   * @return _supply The share supply the count used
+   * @custom:oz-upgrades-unsafe-allow-reachable delegatecall
+   */
+  function _countForDealing() private returns (bool _stopped, uint256 _supply) {
+    (_stopped, _supply) = abi.decode(
+      Address.functionDelegateCall(MANAGEMENT_LOGIC, abi.encodeCall(Gated4626Management.countForDealing, ())),
+      (bool, uint256)
+    );
+  }
+
+  /**
    * @notice Hands this call to the second contract, unchanged, and passes back a revert as it came
    * @custom:oz-upgrades-unsafe-allow-reachable delegatecall
    */
@@ -362,9 +415,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_mintProbe(_receiver) != Reasons.TRANSFER_OK) return (true, 0, 0);
       return (false, super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _shareSupply) = _countForDealing();
     if (_stopped) return (true, 0, 0);
-    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_mintProbe(_receiver) != Reasons.TRANSFER_OK || $.exitOnly || _writtenOff(IPortfolio(_portfolio))) {
       return (true, 0, 0);
     }
@@ -379,24 +431,17 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
    *      collection leaves it owed, so a value that comes back before anyone deposits still pays it. The reading is
    *      the portfolio's value at this moment, so a recipient that leaves fees uncollected in an adapter of an emptied
    *      vault bears a fall there that a depositor arrives during. Fees are owed only with a portfolio plugged, so
-   *      the portfolio is read only when something is owed
+   *      the portfolio is read only when something is owed. The write-off runs in `MANAGEMENT_LOGIC`
    * @param _supply The share supply
+   * @custom:oz-upgrades-unsafe-allow-reachable delegatecall
    */
   function _writeOffLostFees(
     uint256 _supply
   ) private {
-    if (_supply >= _VIRTUAL_SHARES) return;
-    Gated4626Storage storage $ = _getGated4626Storage();
-    uint256 _owed = $.feesOwed;
-    if (_owed != 0) {
-      IPortfolio _portfolio = IPortfolio($.portfolio);
-      uint256 _backed = _pricedValue(_portfolio);
-      // Asked after the value, as a count asks: a read that ran out of gas inside is not fresh.
-      if (_owed > _backed && _priceFresh(_portfolio)) {
-        $.feesOwed = _backed;
-        emit FeesWrittenOff(_owed, _backed);
-      }
-    }
+    if (_supply >= _VIRTUAL_SHARES || _getGated4626Storage().feesOwed == 0) return;
+    // The target is this implementation's own immutable, and the function returns nothing.
+    // slither-disable-next-line unused-return
+    Address.functionDelegateCall(MANAGEMENT_LOGIC, abi.encodeCall(Gated4626Management.writeOffLostFees, ())); // aderyn-ignore(unchecked-return)
   }
 
   /**
@@ -415,13 +460,24 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
       if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
       return (_unfrozenBalance(_owner), super.totalAssets(), totalSupply());
     }
-    (bool _stopped, uint256 _counted, uint256 _shareSupply, bool _stalled) = _countAndCheck($, IPortfolio(_portfolio));
+    (bool _stopped, uint256 _shareSupply) = _countForDealing();
     if (_stopped) return (0, 0, 0);
-    _recordAccrual($, _counted, _shareSupply, _stalled);
     if (_canTransfer(_owner, address(0), 0) != Reasons.TRANSFER_OK) return (0, 0, 0);
     _total = $.last;
     _supply = _shareSupply;
     _maxShares = _capToLiquid(_portfolio, _unfrozenBalance(_owner), _total, _supply);
+  }
+
+  /**
+   * @notice The total and the supply the vault prices at, as its entries and exits do: fewer share units than
+   *         `_VIRTUAL_SHARES` count as none while a portfolio is plugged
+   * @return _total The total assets
+   * @return _supply The share supply
+   */
+  function _pricing() private view returns (uint256 _total, uint256 _supply) {
+    _total = totalAssets();
+    _supply = totalSupply();
+    if (_supply < _VIRTUAL_SHARES && _getGated4626Storage().portfolio != address(0)) _supply = 0;
   }
 
   /**
@@ -438,8 +494,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     address _portfolio = $.portfolio;
     if (_portfolio == address(0)) return false;
     if ($.exitOnly || _writtenOff(IPortfolio(_portfolio))) return true;
-    (bool _stopped, uint256 _counted, uint256 _supply,) = _countAndCheck($, IPortfolio(_portfolio));
-    _closed = _stopped || _fellTooFar(_counted, $.last, _supply);
+    (bool _stopped, uint256 _counted,,) = _countAndCheck($, IPortfolio(_portfolio));
+    _closed = _stopped || _fellTooFar(_counted, $.last);
   }
 
   /**
@@ -453,8 +509,8 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
     if ($.exitOnly) return true;
     if (_portfolio == address(0)) return false;
     if (_writtenOff(IPortfolio(_portfolio))) return true;
-    (bool _stopped, uint256 _counted, uint256 _supply,) = _countAndCheck($, IPortfolio(_portfolio));
-    _closed = !_stopped && _fellTooFar(_counted, $.last, _supply);
+    (bool _stopped, uint256 _counted,,) = _countAndCheck($, IPortfolio(_portfolio));
+    _closed = !_stopped && _fellTooFar(_counted, $.last);
   }
 
   /**
@@ -509,6 +565,42 @@ contract Gated4626Vault is Gated4626Common, IGated4626Vault {
         _capped = _toShares(_liquid, _total, _supply, Math.Rounding.Floor);
       }
     }
+  }
+
+  /**
+   * @notice What can be withdrawn for at most `_maxShares`: their value rounded down, and one unit less than all of the
+   *         value counted when that would leave `1e6` share units or more, as `redeem` gives
+   * @param _maxShares The most shares that may be burned
+   * @param _total The total assets
+   * @param _supply The share supply
+   * @return _assets The assets
+   */
+  function _withdrawable(
+    uint256 _maxShares,
+    uint256 _total,
+    uint256 _supply
+  ) private pure returns (uint256 _assets) {
+    _assets = _toAssets(_maxShares, _total, _supply, Math.Rounding.Floor);
+    if (_takesAll(_assets, _toShares(_assets, _total, _supply, Math.Rounding.Ceil), _total, _supply)) {
+      _assets = _total - 1;
+    }
+  }
+
+  /**
+   * @notice Whether an exit would take all of the value counted while `1e6` share units or more remain
+   * @param _assets The assets it takes
+   * @param _shares The shares it burns
+   * @param _total The total assets
+   * @param _supply The share supply, zero below `_VIRTUAL_SHARES` with a portfolio
+   * @return _all True when it would
+   */
+  function _takesAll(
+    uint256 _assets,
+    uint256 _shares,
+    uint256 _total,
+    uint256 _supply
+  ) private pure returns (bool _all) {
+    _all = _total != 0 && _assets >= _total && _supply >= _shares + _VIRTUAL_SHARES;
   }
 
   /**

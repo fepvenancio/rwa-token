@@ -188,7 +188,8 @@ contract EncumbranceRuleUnit_Check is EncumbranceRuleUnitTest {
   function test_ABalanceAlreadyBelowThePledgedTotalMovesNothing() external view {
     // Only possible after a time in which the token did not list the rule.
     assertEq(_rule.check(_ctx(IERC8473Policy.TransferKind.TRANSFER, _from, _to, 1, _PLEDGED - 1)), Reasons.ENCUMBERED);
-    assertEq(_rule.check(_ctx(IERC8473Policy.TransferKind.TRANSFER, _from, _to, 0, _PLEDGED - 1)), Reasons.ENCUMBERED);
+    // A move of nothing is not judged, so a probe of nothing passes, as for every other rule.
+    assertEq(_rule.check(_ctx(IERC8473Policy.TransferKind.TRANSFER, _from, _to, 0, _PLEDGED - 1)), Reasons.TRANSFER_OK);
   }
 
   function test_AnotherTokensLiensDoNotMatter() external {
@@ -206,17 +207,23 @@ contract EncumbranceRuleUnit_Check is EncumbranceRuleUnitTest {
     _frozen(_from, 100);
     assertEq(_transfer(_BALANCE - _PLEDGED - 100), Reasons.TRANSFER_OK);
     assertEq(_transfer(_BALANCE - _PLEDGED - 100 + 1), Reasons.ENCUMBERED);
-    // An enforcement move keeps the bound of the pledged total alone.
+    // An enforcement move is held to the same bound, so it cannot slide a freeze onto pledged tokens.
     assertEq(
-      _rule.check(_ctx(IERC8473Policy.TransferKind.FORCED, _from, _to, _BALANCE - _PLEDGED, _BALANCE)),
+      _rule.check(_ctx(IERC8473Policy.TransferKind.FORCED, _from, _to, _BALANCE - _PLEDGED - 100 + 1, _BALANCE)),
+      Reasons.ENCUMBERED
+    );
+    assertEq(
+      _rule.check(
+        _ctx(IERC8473Policy.TransferKind.FORCED, address(_from), address(0), _BALANCE - _PLEDGED - 100, _BALANCE)
+      ),
       Reasons.TRANSFER_OK
     );
   }
 
   function test_AFrozenAmountAsLargeAsCanBeIsRefusedAndNothingReverts() external {
     _frozen(_from, type(uint256).max);
-    assertEq(_transfer(0), Reasons.ENCUMBERED);
     assertEq(_transfer(1), Reasons.ENCUMBERED);
+    assertEq(_transfer(0), Reasons.TRANSFER_OK, 'a move of nothing is not judged');
   }
 
   function test_AHolderWithNoLienIsNotAskedForItsFrozenAmount() external {
@@ -236,10 +243,9 @@ contract EncumbranceRuleUnit_Check is EncumbranceRuleUnitTest {
     if (_kind == IERC8473Policy.TransferKind.MINT) _kind = IERC8473Policy.TransferKind.TRANSFER;
     _pledged(_from, _pledgedAmount);
     _frozen(_from, _frozenAmount);
-    uint256 _counted = _kind == IERC8473Policy.TransferKind.FORCED ? 0 : _frozenAmount;
-    bool _over = _counted > type(uint256).max - _pledgedAmount;
-    bool _passes =
-      _pledgedAmount == 0 || (!_over && _amount <= _balance && _balance - _amount >= _pledgedAmount + _counted);
+    bool _over = _frozenAmount > type(uint256).max - _pledgedAmount;
+    bool _passes = _amount == 0 || _pledgedAmount == 0
+      || (!_over && _amount <= _balance && _balance - _amount >= _pledgedAmount + _frozenAmount);
     assertEq(
       _rule.check(_ctx(_kind, _from, _to, _amount, _balance)), _passes ? Reasons.TRANSFER_OK : Reasons.ENCUMBERED
     );

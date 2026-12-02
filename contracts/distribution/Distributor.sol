@@ -61,6 +61,9 @@ contract Distributor is IDistributor {
   /// @inheritdoc IDistributor
   bytes32 public constant CHECKER_ROLE = keccak256('CHECKER_ROLE');
 
+  /// @notice The token's role that may send a remainder elsewhere, asked of the token at call time
+  bytes32 internal constant _AGENT_ROLE = keccak256('AGENT_ROLE');
+
   /// @inheritdoc IDistributor
   address public immutable TOKEN;
 
@@ -193,6 +196,26 @@ contract Distributor is IDistributor {
     _d.claimed = _total;
     emit DistributionSwept(_id, _left);
     _d.asset.safeTransfer(_d.funder, _left);
+  }
+
+  /// @inheritdoc IDistributor
+  function recoverSweep(
+    uint256 _id,
+    address _to
+  ) external {
+    _onlyRole(_AGENT_ROLE);
+    if (_to == address(0)) revert Distributor_InvalidValue();
+    StoredDistribution storage _d = _distributions[_id];
+    if (!_d.approved) revert Distributor_NotApproved();
+    if (block.timestamp <= _d.expiry) revert Distributor_NotExpired();
+    uint256 _total = _d.total;
+    uint256 _left = _total - _d.claimed;
+    // Nothing left: nothing to move and nothing to announce, as in `sweep`.
+    // slither-disable-next-line incorrect-equality
+    if (_left == 0) return;
+    _d.claimed = _total;
+    emit DistributionSweepRecovered(_id, _to, _left, msg.sender);
+    _d.asset.safeTransfer(_to, _left);
   }
 
   /// @inheritdoc IDistributor

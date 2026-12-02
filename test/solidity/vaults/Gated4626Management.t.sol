@@ -9,6 +9,7 @@ import {IGated4626Vault} from 'interfaces/IGated4626Vault.sol';
 import {IPolicyRegistry} from 'interfaces/IPolicyRegistry.sol';
 import {ITemplated} from 'interfaces/ITemplated.sol';
 
+import {Gated4626Management} from 'contracts/vaults/Gated4626Management.sol';
 import {Gated4626Vault} from 'contracts/vaults/Gated4626Vault.sol';
 import {Gated4626VaultPortfolioTest} from 'test/solidity/vaults/Gated4626VaultPortfolio.t.sol';
 
@@ -75,6 +76,27 @@ contract Gated4626ManagementUnit_DirectCalls is Gated4626ManagementTest {
   function test_WhenUpgradedDirectly_ItReverts() external {
     vm.expectRevert(UUPSUpgradeable.UUPSUnauthorizedCallContext.selector);
     _logic.upgradeToAndCall(address(_vault), '');
+  }
+
+  function test_WhenAnyoneCountsOnIt_ThereIsNoPortfolio() external {
+    vm.expectRevert(IGated4626Vault.Gated4626Vault_NoPortfolio.selector);
+    Gated4626Management(address(_logic)).accrue();
+  }
+
+  /// @dev With no portfolio of its own the count for dealing has nothing to read, and the vault offers no way to call it
+  function test_TheCountForDealingDoesNothingOnItAndCannotBeCalledThroughTheVault() external {
+    vm.expectRevert();
+    Gated4626Management(address(_logic)).countForDealing();
+    (bool _ok,) = address(_vault).call(abi.encodeCall(Gated4626Management.countForDealing, ()));
+    assertFalse(_ok);
+  }
+
+  /// @dev With no portfolio of its own the write-off has nothing to read, and the vault offers no way to call it
+  function test_TheWriteOffDoesNothingOnItAndCannotBeCalledThroughTheVault() external {
+    vm.expectRevert();
+    Gated4626Management(address(_logic)).writeOffLostFees();
+    (bool _ok,) = address(_vault).call(abi.encodeCall(Gated4626Management.writeOffLostFees, ()));
+    assertFalse(_ok);
   }
 
   /// @dev It has no asset and no policy, so it can take no money and issue no share

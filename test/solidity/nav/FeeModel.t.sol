@@ -166,11 +166,12 @@ contract FeeModel_Performance is FeeModelTest {
     assertFalse(_moved);
   }
 
-  function test_WithARateOfZeroTheMarkDoesNotMove() external {
+  /// @dev With no performance rate there is no fee, and the mark follows the price up (the second review's M-4)
+  function test_WithARateOfZeroTheMarkFollowsThePriceUp() external {
     (uint256 _fee, uint256 _newMark, bool _moved,) = _model(0, 0, 0, false).quote(2000e18, _SUPPLY, _MARK, 0, 0, 0);
     assertEq(_fee, 0);
-    assertEq(_newMark, _MARK);
-    assertFalse(_moved);
+    assertEq(_newMark, 2 * _MARK);
+    assertTrue(_moved);
   }
 
   /// @dev A steady return below the hurdle pays no performance fee however many periods it is split into, because the
@@ -451,5 +452,33 @@ contract FeeModel_Properties is FeeModelTest {
     uint256 _largest = type(uint128).max;
     (uint256 _fee,,,) = _model(500, 5000, 5000, true).quote(_largest, 1, _largest, 20 * _YEAR, 20 * _YEAR, 0);
     assertLe(_fee, _largest);
+  }
+}
+
+/// @notice A model with no performance rate still keeps the mark, up to the price and never down, so a later model with a
+///         rate does not charge on gains made under it
+contract FeeModel_NoPerformanceRate is FeeModelTest {
+  function test_AboveTheMarkTheMarkMovesUp() external {
+    FeeModel _none = _model(200, 0, 0, false);
+    (uint256 _fee, uint256 _newMark, bool _moved, uint256 _paid) = _none.quote(2 * _GROSS, _SUPPLY, _MARK, 1 days, 0, 7);
+    assertEq(_fee, 0);
+    assertEq(_newMark, 2 * _MARK);
+    assertTrue(_moved);
+    assertEq(_paid, 0);
+  }
+
+  function test_BelowTheMarkTheMarkStays() external {
+    FeeModel _none = _model(200, 0, 0, false);
+    (, uint256 _newMark, bool _moved, uint256 _paid) = _none.quote(_GROSS / 2, _SUPPLY, _MARK, 1 days, 0, 7);
+    assertEq(_newMark, _MARK);
+    assertFalse(_moved);
+    assertEq(_paid, 7);
+  }
+
+  function test_TheMarkIsThePriceAfterTheManagementFee() external {
+    FeeModel _none = _model(200, 0, 0, false);
+    (uint256 _fee, uint256 _newMark,,) = _none.quote(2 * _GROSS, _SUPPLY, _MARK, 0, _YEAR, 0);
+    assertGt(_fee, 0);
+    assertEq(_newMark, Math.mulDiv(2 * _GROSS - _fee, 1e18, _SUPPLY));
   }
 }

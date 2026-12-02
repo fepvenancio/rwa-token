@@ -291,6 +291,20 @@ contract PortfolioUnit_AddAdapter is PortfolioUnitTest {
     assertEq(_portfolio.riskOf(_SHARED_ID).allocation, 300e6);
   }
 
+  /// @dev A position it brings changes the priced value, which a report struck before it must not count twice
+  function test_APositionItAlreadyHoldsIsAMove() external {
+    bytes32 _id = keccak256('funded');
+    MockAdapter _adapter = _newAdapter(false, _id);
+    _adapter.setValue(300e6);
+    _attest(address(_adapter), true);
+    uint256 _before = _portfolio.moves();
+    vm.startPrank(_admin);
+    _portfolio.setCaps(_id, 300e6, _NO_RELATIVE_LIMIT);
+    _portfolio.addAdapter(address(_adapter));
+    vm.stopPrank();
+    assertEq(_portfolio.moves(), _before + 1);
+  }
+
   function test_WhenAPositionItHoldsIsAboveItsAbsoluteCap_ItReverts() external {
     bytes32 _id = keccak256('funded');
     MockAdapter _adapter = _newAdapter(false, _id);
@@ -1043,6 +1057,16 @@ contract PortfolioUnit_Remove is PortfolioUnitTest {
 }
 
 contract PortfolioUnit_WriteOff is PortfolioUnitTest {
+  /// @dev A write-off changes the priced value, so it is a move
+  function test_AWriteOffIsAMove() external {
+    _allocate(_priced, 100e6);
+    _priced.setLiquid(100e6 - 1);
+    uint256 _before = _portfolio.moves();
+    vm.prank(_admin);
+    _portfolio.writeOffAdapter(address(_priced));
+    assertEq(_portfolio.moves(), _before + 1);
+  }
+
   function test_APricedAdapterThatCanBeReadAndPaysWhatItIsWorthCannotBeWrittenOff() external {
     _allocate(_priced, 100e6);
     _priced.setLiquid(100e6);

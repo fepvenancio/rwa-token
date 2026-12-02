@@ -5738,6 +5738,84 @@ The owner answered four items and the build follows those answers; on `paris` fi
 
 **Not done.** The benchmark and the planted-bug list were not run on this step. The port of batch 1 and batch 2 to `main`.
 
+### A second review of `paris` after batch 2 (2026-11-30): batch 3, a plan (nothing built)
+
+An outside review of the batch 2 head, in twelve lenses, cleared every finding of the first review on its original mechanism and found nothing above Low in the second 7540 request or `recoverDepositRequest`. It reported four Highs, six Mediums and a Low, and four small items. Each was read against the code; none is reproduced by a test yet. Built on `paris`, stacked on the batch 2 pull request, tests first; the batch 1 and batch 2 pull requests are held until it lands, because H-1 is batch 1's code and H-3 and H-4 batch 2's.
+
+| Item | Read | Change proposed |
+| --- | --- | --- |
+| H-1 | Real, batch 1's: `deposit(0)` and `mint(0)` skip the closed check, and `_deposit` stamps the limit's clock with nothing added, so anyone admitted can restart the clock while dealing is stopped, exit-only or stalled. A one-unit deposit does the same on an open vault | `_deposit` moves the clock only by the weight of what it adds: `lastAt = now - elapsed × last / (last + assets)`, and not at all for zero. A deposit of one unit then moves the clock by a part as small as the unit |
+| H-2 | Real in its last step, which runs through batch 1's rule that a count of nothing with `1e6` share units or more closes deposits for good. An idle vault holding a few units can be brought there by its only holder, with fees and a redemption, for a few units. Below `1e6` share units a deposit also prices against the real supply, not none | See question 25: the rule is reshaped. Below `1e6` share units the count answers a supply of none, so an entry prices at par |
+| H-3 | Real, batch 2's: an enforcement move takes unfrozen tokens first (the base's documented order), and `EncumbranceRule` left the frozen amount out for FORCED, so a burn of free tokens leaves the freeze over pledged ones and every seizure of that lien fails | `EncumbranceRule` counts the frozen amount for every kind, FORCED included. The agent lowers a freeze before an enforcement move takes from a pledgor, or cancels the lien, as it already must to take pledged tokens. The base's order is unchanged |
+| H-4 | Real: the rule judges a move of nothing, unlike the other rules, so a pledgor with more pledged and frozen than its balance fails a zero probe, such as the 7540's payout probe | A move of nothing is not judged |
+| M-1, M-2 | Real: a desk's plug during a proposal's cooldown takes the last settled price as the mark, and the proposal then settles at another price without moving it; on an empty vault it takes the price before it emptied | `setFeeModel` refuses while a proposal is on the table (`NavDesk_ProposalPending`, an existing error). A plug with fewer than `1e6` share units starts the mark at par. With no plug in a cooldown, `execute` writes the mark of a period with no shares whenever the desk has one |
+| M-3, M-4 | Real: a model with no performance rate never moves the mark, so swapping it for one with a rate charges on gains made under it; a 4626 cannot go back to no model to reset it. A swap while dealing is stopped charges the new model's rate over the stopped time | `FeeModel` with no performance rate moves the mark up to the price, never down. A 4626 swap while dealing is stopped reverts (`Gated4626Vault_PriceNotFresh`, a new error on `IGated4626Vault`; question 25) |
+| M-5 | Real: an adoption after a plug in the same batch writes a lower mark from an old desk whose model was off | `adopt` writes the old mark only when it is higher than the one the new desk holds or the old desk's model is on |
+| M-6 | Real: a distribution whose funder the asset refuses cannot be swept, and the distributor is immutable | `recoverSweep` (question 25) |
+| L-1 | `addAdapter` and `writeOffAdapter` change the priced value without moving `moves` | Both add one to `moves` |
+| Small | `pendingDepositRequest` and `pendingRedeemRequest` add two `uint128` before widening; the settlement's NatSpec says six selectors and "whole pending"; the re-pins have no dated note | Widen first; correct the words; add the dated notes |
+
+The fifteen leads the review did not verify are not in this batch. One is taken up in words: on `paris` a scheduled timelock call is announced by `CallScheduled`, so `SECURITY.md`'s note on a donation before `removeAdapter` says the delay, not the mempool, is the window.
+
+**Size.** `Gated4626Vault` has 143 bytes left on `paris`. H-1's weighting and the new error add to it; the batch 1 rule that question 25 reshapes may take bytes off. Built as it should be, then measured.
+
+### Batch 3, as built on `paris` (2026-11-30)
+
+**Tests, written first, in three rounds.** Against the old code and the stubs: 2,317 passing and 24 failing (the 4626's count, clock and fees, the desk's plug, adoption and mark, the fee model with no performance rate, `recoverSweep`, the portfolio's moves, the pending sum, the interface pins). Then the lien rule, which the first round had missed: 2,339 passing and 6 failing. Then two found on review of the build: 2,345 passing and 2 failing. Five existing tests are turned over, each pinning what this batch changes on purpose: a desk's plug or swap in a cooldown (three), a model with no performance rate keeping the mark, an entry against one share unit of dust, and a first plug on a 4626 during a read of nothing.
+
+**What changed.**
+- `Gated4626Vault`: a deposit moves the limit's clock by the weight of what it adds (`lastAt = now - ceil(elapsed × last / (last + assets))`), and a deposit of nothing returns before it sends or moves anything. A redemption that would take all of the value counted while `1e6` share units remain pays one unit less, and `maxWithdraw` says so. To fit under EIP-170, `accrue()` and the write-off of lost fees a deposit makes now run in `Gated4626Management`: the vault names `accrue` as it names the four others, and calls the write-off from its own deposit, with nothing reachable on the second contract alone.
+- `Gated4626Common`: fewer than `1e6` share units answer a supply of none, so an entry prices at par; a fee leaves one unit counted; batch 1's rule that a count of nothing with share units left closes deposits, and the limit's growth from one unit, are removed, as that state can no longer be reached.
+- `Gated4626Management.setFeeModel`: refuses any plug or swap while dealing is stopped (`Gated4626Vault_PriceNotFresh`, a new error; errors are not part of the ERC-165 id).
+- `NavDesk`: `setFeeModel` refuses while a proposal is on the table, and with fewer than `1e6` share units starts the mark at par; `execute` restarts a mark at par for a period with no shares whatever model is plugged; `adopt` takes an old mark only when the old desk's model is on or the mark is at least the one it holds.
+- `FeeModel`: with no performance rate the mark follows the price up.
+- `EncumbranceRule`: counts the frozen amount for every kind, FORCED included, and does not judge a move of nothing.
+- `Distributor.recoverSweep(id, to)`, the token's `AGENT_ROLE`; `IDistributor`'s id re-pinned to `0xd122a1a5` with its new event, and the batch 2 re-pins given their dated notes.
+- `Portfolio`: `addAdapter` with a position and `writeOffAdapter` each add one to `moves`.
+- `Gated7540Vault`: the pending views widen before they add; the settlement's NatSpec corrected.
+- `SECURITY.md`, the pages and `docs/md`: the one unit left, dust priced at par, the lien rule on FORCED, `recoverSweep`, the desk's plug, the second contract's five functions, the timelock as the window for a donation before `removeAdapter`.
+
+**Gates.** `npx hardhat test`: 2585 passing (2347 solidity, 238 nodejs). The isolated profile: 2347 passing. `forge fmt`, solhint, `forge lint` and `tsc` clean. Slither: 0 results. Halmos: 26 properties pass. Upgrade validation: 8 of 8. The reproducible build agrees (39 contracts).
+
+**Sizes.** `Gated4626Vault` 24,433 to 24,555 bytes, 21 under the limit, creation code 46,440 of 49,152. `Gated4626Management` 21,481. `NavDesk` 12,951 to 13,327. `Distributor` 5,184 to 5,553. `EncumbranceRule` 1,957 to 1,876.
+
+**Not done.** The benchmark and the planted-bug list. CLAUDE.md §7 still says the 4626 hands four functions to its second contract; it now hands five and the write-off, which the owner's file should say. The port of the three batches to `main`.
+
+### A third review of `paris` after batch 3 (2026-11-30): batch 4, a plan (nothing built)
+
+Twelve lenses found nothing above Low outside batch 3's changes to `Gated4626Vault` and one edge in the base's `burn`. Each item was read against the code; none is reproduced yet.
+
+| Item | Read | Change proposed |
+| --- | --- | --- |
+| H-1 | Real, batch 3's: the clock's weighting rounds up, so a deposit of any size gets at least one second of the limit on the whole new value in its own block, and on a stalled vault a large deposit and a redemption in one transaction take most of what is not yet counted | Round down: a deposit then never brings forward any time for its own money; the money already there can lose under one second |
+| M-3 | Real, small: a deposit and a redemption in one transaction move the clock forward for the money that stays, so a stalled vault's time is wiped; nobody gains, holders wait longer for a gain to count | Question 26 (a) |
+| H-2 | Real, batch 3's: `redeem` pays one unit less when it would take all of the value counted with `1e6` share units left, but `previewRedeem` and `convertToAssets` promise the whole, against ERC-4626; an `ERC4626Adapter` taking its whole value from such a vault then fails `Portfolio_ShortReturn` | `previewRedeem` gives what `redeem` pays |
+| M-1, M-2 | Real, on a vault holding fewer than `1e6` share units: the entries price that dust as none, but the inherited previews and conversions price against it, so `previewDeposit` promises about twice the shares and `previewMint` asks about half the assets | The conversions read the same supply the entries use |
+| M-4 | Real, batch 3's: with frozen tokens counted on FORCED, a holder with a freeze can pledge its free tokens and the burner cannot burn the frozen ones until the agent cancels that lien, because `burn` takes free tokens first, as the base specifies | Question 26 (b) |
+| L-1 | `addAdapter` asks freshness before the value | Value first |
+
+**Size.** `Gated4626Vault` has 21 bytes left on `paris`, and H-2, M-1 and M-2 add overrides to it. Question 26 (c).
+
+### Batch 4, as built on `paris` (2026-11-30)
+
+**Tests, written first.** Five, each failing on batch 3's code with 2,347 passing: a large deposit and its redemption in one block took 3,170,978 units of a gain not yet counted; a deposit and a redemption wiped a stalled vault's time; `previewRedeem` promised one unit more than `redeem` pays; `previewDeposit` promised about twice the shares on a dust supply; `addAdapter` read the freshness first.
+
+**What changed.**
+- `Gated4626Common`: `rateCarry`, appended to the storage. Every count restarts the clock; the limit's step adds back what earlier steps left over, and keeps the new remainder only while the limit holds the value below a higher reading with a rate above zero.
+- `Gated4626Vault`: a deposit no longer touches the clock. The count a deposit or a withdrawal makes first runs in `Gated4626Management.countForDealing`, which writes it and answers whether dealing is stopped and the supply it used; the vault keeps the views' count. `_convertToShares`, `_convertToAssets` and `previewRedeem` price on the same total and supply as the entries and exits, and `previewRedeem` gives the one unit less that `redeem` pays.
+- `Portfolio.addAdapter`: the value before the freshness.
+- `SECURITY.md`: the carried remainder, and the burner and a pledgor with a freeze (M-4, stated). The second contract's page: the count it now makes for deposits and withdrawals, and the gas of that hand-off.
+
+**Sizes.** `Gated4626Vault` 24,555 to 24,061 bytes, 515 under the limit. `Gated4626Management` 21,481 to 21,699.
+
+**Gates.** `npx hardhat test`: 2591 passing (2353 solidity, 238 nodejs). The isolated profile: 2353 passing. `forge fmt`, solhint, `forge lint` and `tsc` clean. Slither: 0 results. Halmos: 26 properties pass. Upgrade validation: 8 of 8, with `rateCarry` appended. The reproducible build agrees (39 contracts).
+
+**Benchmark, against the port of the gas pass.** The benchmark's 4626 has no portfolio, so it does not run the moved count: deposit +47 and redeem +140. Batches 2 and 3 show on the 7540: `requestDeposit` +1,924 and `claimFor` of 10 controllers +14,840, for the second request's read; a 4626 signed exit +225. A deposit or a withdrawal on a 4626 with a portfolio pays one more delegatecall for its count, which no benchmark flow measures.
+
+**Not done.** The planted-bug list. CLAUDE.md §7's count of the 4626's handed functions, which the owner's file should now give as five, with the count and the write-off from inside. The port of batches 1 to 4 to `main`.
+
+**A fourth review (2026-11-30)** found one item: `Portfolio._allocate` asked the freshness before the value, before the move and after it, the last place in the code that did. Swapped, with a test that pairs the reads on each side of the adapter's own `allocate` and failed on both before the swap. `npx hardhat test`: 2592 passing (2354 solidity, 238 nodejs); the isolated profile 2354; Slither 0 results; Halmos 26 of 26; upgrades 8 of 8; the reproducible build agrees (39 contracts); fmt, solhint, `forge lint` and `tsc` clean.
+
 ## Open questions for the owner
 1. One stack per issuer, legos, and vaults that invest: no code waits on an answer. Counsel's view on P27 and the issuer's country belong to the legal work in step 5, and only a different view on P27 would reopen a contract.
 2. Credential layer: none left. On 2026-10-30 the owner confirmed decisions 11, 12, 13, 15, 16 and 17 as built (17 at the measured +8,179 gas on a transfer). Decision 14 is moot, since `IdentityRule` was removed in the cleanup. Decisions 8 and 9 are recorded in the credential section's table.
@@ -5763,3 +5841,5 @@ The owner answered four items and the build follows those answers; on `paris` fi
 22. A fund's count after a class dropped its rule (2026-11-29): settled, a dropped rule is final for a registered class. Open only if a recount is ever wanted: `Fund.prune`, which needs `IFund`.
 23. Porting the lien agent and the review and gas pass (2026-11-29): both ported, each its own pull request. P1 and P2 answered as proposed. Open: when to tag.
 24. A review of the 4626, the desk, the distributor and the lien agent (2026-11-30): batch 1 built on `paris` first, by the owner's word, with M-4 and M-6 changed and M-10 stated. Batch 2 answered: H-5 and L-3 refused in the check, M-1 disjoint, M-3 option A, M-5 with both interfaces reopened. M-9 stated in `SECURITY.md`. Batch 2 built on `paris` as planned, with the M-3 corrections. Open: the port of both batches to `main`.
+25. Batch 3 (2026-11-30): answered. (a) H-2: unreachable. A redemption leaves at least one unit counted while `1e6` share units remain, `maxWithdraw` mirrors that cap so `withdraw(maxWithdraw(u))` never reverts, a fee is capped one unit below the counted value, and below `1e6` share units the count answers a supply of none so an entry prices at par; then batch 1's latch on a count of nothing and the limit's growth from one unit are removed. (b) M-3: the new error, checked in `Gated4626Management.setFeeModel` on any stop the count reports (no fresh price, or a reading at or below the fees owed), so the vault's own bytes do not grow; an error is not part of the ERC-165 id, so `IGated4626Vault`'s id stays. (c) M-6: `recoverSweep(id, to)` on `IDistributor`: the token's `AGENT_ROLE`, asked live; an approved distribution after its expiry; `to` not zero; `claimed` set to the total before the transfer; its id re-pinned with a dated note. The plan's "needs an upgrade" for a blocked funder was wrong: the distributor is immutable, so without this the remainder is lost for good. Built (see above). Open: the port of batches 1 to 3 to `main`, and CLAUDE.md §7's count of the 4626's handed functions.
+26. Batch 4 (2026-11-30): answered and built (see above). (a) M-3 and H-1: a remainder. `Gated4626Storage` gets `rateCarry`, appended. Every count stamps the clock; the limit's step is `(last × rate × elapsed + rateCarry) / denominator`; when the limit held the value below a higher reading, the remainder of that division is kept, and otherwise (a reading at or below the last count, a rate of zero, a count that reached the reading) it is cleared, so a flat value stores up nothing. A deposit no longer touches the clock: the count it makes first has just stamped it. The owner's note kept the remainder only when the step rounds to nothing; it is kept on every capped count, so a capped count with a step of one or more does not lose its fraction either. (b) M-4: no change; `SECURITY.md` says the agent cancels a pledgor's lien before the burner acts. (c) Room: the write of a count on a deposit or a withdrawal runs in the second contract, measured before it is kept.

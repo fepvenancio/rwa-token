@@ -32,15 +32,17 @@ contract EncumbranceRule is BaseRule, IEncumbranceRule {
    * @inheritdoc IComplianceRule
    * @dev The balance before the move is read from `data`, and compared before anything is subtracted, so no amount
    *      makes this revert: an amount above the balance of a sender with a lien is refused, as an amount above the
-   *      unfrozen balance is while part of a balance is frozen. For every kind but FORCED the sender's frozen amount adds
-   *      to its pledged total, so a holder cannot leave its lien on tokens that are frozen; FORCED keeps the bound of the
-   *      pledged total alone, so the token's agent and burner act as before. The operator is not read
+   *      unfrozen balance is while part of a balance is frozen. For every kind, FORCED included, the sender's frozen
+   *      amount adds to its pledged total: an enforcement move takes free tokens before frozen ones, so without this it
+   *      could leave the freeze over pledged tokens and stop every seizure of that lien. The token's agent lowers a freeze
+   *      before it moves free tokens from a pledgor, or cancels the lien. A move of nothing is not judged, as a probe of
+   *      nothing asks. The operator is not read
    */
   function check(
     IERC8473Policy.TransferContext calldata _ctx
   ) external view returns (bytes32 _reason) {
-    // A mint has no sender, and a move to oneself leaves the balance where it was.
-    if (_ctx.from == address(0) || _ctx.from == _ctx.to) return Reasons.TRANSFER_OK;
+    // A mint has no sender, a move to oneself leaves the balance where it was, and a move of nothing moves nothing.
+    if (_ctx.amount == 0 || _ctx.from == address(0) || _ctx.from == _ctx.to) return Reasons.TRANSFER_OK;
     uint256 _pledged = ILienAgent(AGENT).pledgedOf(_ctx.token, _ctx.from);
     // Compares a pledged total with zero: a sender with no lien is not judged.
     // slither-disable-next-line incorrect-equality
@@ -48,12 +50,10 @@ contract EncumbranceRule is BaseRule, IEncumbranceRule {
     // The sender's pre-transfer balance is the first word of `data`.
     uint256 _fromBalance = abi.decode(_ctx.data, (uint256));
     if (_ctx.amount > _fromBalance) return Reasons.ENCUMBERED;
-    if (_ctx.kind != IERC8473Policy.TransferKind.FORCED) {
-      uint256 _frozen = IERC7943Fungible(_ctx.token).getFrozenTokens(_ctx.from);
-      // A frozen amount may be set above any balance: compared before it is added, so nothing overflows.
-      if (_frozen > type(uint256).max - _pledged) return Reasons.ENCUMBERED;
-      _pledged += _frozen;
-    }
+    uint256 _frozen = IERC7943Fungible(_ctx.token).getFrozenTokens(_ctx.from);
+    // A frozen amount may be set above any balance: compared before it is added, so nothing overflows.
+    if (_frozen > type(uint256).max - _pledged) return Reasons.ENCUMBERED;
+    _pledged += _frozen;
     unchecked {
       if (_fromBalance - _ctx.amount < _pledged) return Reasons.ENCUMBERED;
     }

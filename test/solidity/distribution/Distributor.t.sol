@@ -792,3 +792,73 @@ contract Distributor_APaymentAnsweredFalse is DistributorTest {
     assertEq(_distributor.distributionOf(_id).claimed, _BOB_SHARE, 'the nested claim stays counted');
   }
 }
+
+/// @notice After the expiry the token's agent can send what is unclaimed to another account, for a funder the asset
+///         will not pay: the distributor is immutable, so nothing else could
+contract Distributor_RecoverSweep is DistributorTest {
+  bytes32 internal constant _AGENT_ROLE = keccak256('AGENT_ROLE');
+  address internal _agent = makeAddr('agent');
+  address internal _treasury = makeAddr('treasury');
+  uint256 internal _id;
+
+  function setUp() public override {
+    super.setUp();
+    _grant(_AGENT_ROLE, _agent);
+    _id = _approved();
+    _distributor.claim(_id, _alice, _ALICE_SHARE, _proof(_leaf(_bob, _BOB_SHARE)));
+  }
+
+  function test_TheAgentSendsWhatIsLeftWhenTheFunderIsRefused() external {
+    vm.warp(_EXPIRY + 1);
+    vm.mockCallRevert(address(_asset), abi.encodeCall(IERC20.transfer, (_funder, _BOB_SHARE)), 'blocked');
+    vm.expectRevert();
+    _distributor.sweep(_id);
+    vm.clearMockedCalls();
+    _grant(_AGENT_ROLE, _agent);
+    vm.expectEmit(address(_distributor));
+    emit IDistributor.DistributionSweepRecovered(_id, _treasury, _BOB_SHARE, _agent);
+    vm.prank(_agent);
+    _distributor.recoverSweep(_id, _treasury);
+    assertEq(_asset.balanceOf(_treasury), _BOB_SHARE);
+    assertEq(_distributor.distributionOf(_id).claimed, _TOTAL);
+    _distributor.sweep(_id);
+    assertEq(_asset.balanceOf(address(_distributor)), 0);
+  }
+
+  function test_BeforeTheExpiryItReverts() external {
+    vm.warp(_EXPIRY);
+    vm.expectRevert(IDistributor.Distributor_NotExpired.selector);
+    vm.prank(_agent);
+    _distributor.recoverSweep(_id, _treasury);
+  }
+
+  function test_OnlyTheTokensAgent() external {
+    vm.warp(_EXPIRY + 1);
+    vm.expectRevert(_unauthorized(_stranger));
+    vm.prank(_stranger);
+    _distributor.recoverSweep(_id, _treasury);
+  }
+
+  function test_AZeroAccountIsRefused() external {
+    vm.warp(_EXPIRY + 1);
+    vm.expectRevert(IDistributor.Distributor_InvalidValue.selector);
+    vm.prank(_agent);
+    _distributor.recoverSweep(_id, address(0));
+  }
+
+  function test_ADistributionNotApprovedIsRefused() external {
+    uint256 _proposedOnly = _proposed();
+    vm.warp(_EXPIRY + 1);
+    vm.expectRevert(IDistributor.Distributor_NotApproved.selector);
+    vm.prank(_agent);
+    _distributor.recoverSweep(_proposedOnly, _treasury);
+  }
+
+  function test_WithNothingLeftItMovesNothing() external {
+    _distributor.claim(_id, _bob, _BOB_SHARE, _proof(_leaf(_alice, _ALICE_SHARE)));
+    vm.warp(_EXPIRY + 1);
+    vm.prank(_agent);
+    _distributor.recoverSweep(_id, _treasury);
+    assertEq(_asset.balanceOf(_treasury), 0);
+  }
+}
