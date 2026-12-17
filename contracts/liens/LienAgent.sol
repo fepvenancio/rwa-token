@@ -16,7 +16,7 @@ import {EncumbranceRule} from 'contracts/hooks/rules/EncumbranceRule.sol';
 /**
  * @title LienAgent
  * @notice Liens on tokens that stay in their holder's wallet, as specified in `ILienAgent`
- * @dev Immutable, with no storage but the liens and each holder's pledged total. It holds no tokens. Every function
+ * @dev Immutable, with no storage but the liens, `pledgedOf`, and `pledgedTotal`. It holds no tokens. Every function
  *      writes its state and emits before its one call that can change state elsewhere, the token's `forcedTransfer` at
  *      the end of `seize`; every other call out is a view. So it needs no reentrancy guard: a token that calls back
  *      from inside a seizure finds the lien already lowered. It has no pause of its own: a seizure is refused while
@@ -34,6 +34,9 @@ contract LienAgent is ILienAgent {
 
   /// @inheritdoc ILienAgent
   mapping(address _token => mapping(address _pledgor => uint256 _amount)) public pledgedOf;
+
+  /// @inheritdoc ILienAgent
+  mapping(address _token => uint256 _amount) public pledgedTotal;
 
   /// @notice The liens; a closed one is deleted
   mapping(uint256 _lienId => Lien _lien) internal _liens;
@@ -121,6 +124,7 @@ contract LienAgent is ILienAgent {
     // The token is asked who its agent is, as the other legos ask their vault. A token with no such role reverts here.
     if (!IAccessControl(_token).hasRole(AGENT_ROLE, msg.sender)) revert LienAgent_Unauthorized(msg.sender);
     pledgedOf[_token][_pledgor] -= _amount;
+    pledgedTotal[_token] -= _amount;
     delete _liens[_lienId];
     emit LienCancelled(_lienId, _amount, msg.sender);
   }
@@ -130,6 +134,20 @@ contract LienAgent is ILienAgent {
     address _token
   ) external view returns (bool _enforced) {
     _enforced = _isEnforced(_token);
+  }
+
+  /// @inheritdoc ILienAgent
+  function firstUnenforcedToken(
+    address[] calldata _tokens
+  ) external view returns (address _token) {
+    uint256 _length = _tokens.length;
+    for (uint256 _i; _i < _length;) {
+      address _listed = _tokens[_i];
+      if (pledgedTotal[_listed] != 0 && !_isEnforced(_listed)) return _listed;
+      unchecked {
+        ++_i;
+      }
+    }
   }
 
   /// @inheritdoc ILienAgent
@@ -159,6 +177,7 @@ contract LienAgent is ILienAgent {
     uint256 _unpledged = _balance > _pledged ? _balance - _pledged : 0;
     if (_amount > _unpledged) revert LienAgent_ExceedsUnpledged(_pledgor, _amount, _unpledged);
     pledgedOf[_token][_pledgor] = _pledged + _amount;
+    pledgedTotal[_token] += _amount;
   }
 
   /**
@@ -180,6 +199,7 @@ contract LienAgent is ILienAgent {
     uint256 _held = _lien.amount;
     if (_amount > _held) revert LienAgent_ExceedsLien(_lienId, _amount, _held);
     pledgedOf[_token][_pledgor] -= _amount;
+    pledgedTotal[_token] -= _amount;
     if (_amount == _held) {
       delete _liens[_lienId];
     } else {
@@ -205,9 +225,10 @@ contract LienAgent is ILienAgent {
 
   /**
    * @notice Whether a lien on a token holds now
-   * @dev A failing token or hook is a token on which no lien holds, not an error: the empty catch blocks answer false.
-   *      The ERC-165 question comes first and never reverts; it also answers false for an address with no code, which
-   *      a call would fail to decode outside any catch block. The hook is asked for its code for the same reason
+   * @dev A reverting token or hook, or an address with no code, reads as not enforced without reverting: the ERC-165
+   *      question comes first and covers a token with no code, the hook's code length is checked before asking it for
+   *      its rules, and the catch blocks answer false. Malformed ABI returndata from an untrusted token or hook is not
+   *      caught by `try/catch`
    * @param _token The token
    * @return _enforced True if the token is a fungible gated token, its hook lists `RULE`, and this contract holds its
    *         `AGENT_ROLE`

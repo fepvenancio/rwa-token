@@ -166,7 +166,9 @@ contract InterfaceFreezeTest is Test {
     // (was 0x6d2f4b62)
     assertEq(type(ILienVault).interfaceId, bytes4(0xc6d42512), 'ILienVault');
     // Added 2026-11-29 on owner instruction: liens on tokens that stay with their holder
-    assertEq(type(ILienAgent).interfaceId, bytes4(0xcfc36324), 'ILienAgent');
+    // Re-pinned 2026-12-17 on owner instruction: `pledgedTotal` and `firstUnenforcedToken(address[])` (was 0xcfc36324;
+    // 0xcfc36324 ^ 0xf33b74dc ^ 0x47d8f808)
+    assertEq(type(ILienAgent).interfaceId, bytes4(0x7b20eff0), 'ILienAgent');
     assertEq(type(IEncumbranceRule).interfaceId, bytes4(0x4f86473d), 'IEncumbranceRule');
     assertEq(type(INavDesk).interfaceId, bytes4(0x17066f0f), 'INavDesk');
     assertEq(type(IOrderSettlement).interfaceId, bytes4(0xb48f6d63), 'IOrderSettlement');

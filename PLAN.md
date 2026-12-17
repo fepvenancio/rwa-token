@@ -5463,6 +5463,62 @@ An outside review of all the shipped contracts made math, logic and gas points. 
 
 That the stack then runs a market at any given rate. The benchmark compares the stack with itself. Throughput and state growth over a year are measured on a Besu network; step 0 adds a local one for the `paris` build, and what it shows on a laptop is a ratio between two versions, not a production figure.
 
+### `LienAgent`: one call that finds a token whose liens bind nobody (design, 2026-12-17, nothing built)
+
+The owner asked for a rule monitor on the lien agent. A token's hook accepts any attested list, so `setRules` can drop `EncumbranceRule` and no rule can refuse its removal; the guardian can also revoke the agent's `AGENT_ROLE` with no delay. In the first case a pledgor can move pledged tokens; in the second a beneficiary cannot seize. `isEnforced(token)` already answers both for one token. What is missing is the fund's `firstBrokenClass()`: the agent keeps no list of the tokens it has liens on, so a monitor has to rebuild that list from `LienOpened` events before it can ask.
+
+**The change, in `LienAgent` and `ILienAgent` only:**
+
+- `pledgedTotal(token)`: the sum of every open lien on a token, raised in `_book`, lowered in `_lower` and `cancel`. It equals the sum of `pledgedOf(token, ·)`, which the invariant test adds.
+- A list of tokens, appended the first time a lien is booked on a token and never shortened. A lien can only be booked on a token where `isEnforced` is true, which needs the timelock to grant the role and list the rule, so the list holds only tokens the issuer chose. (Wrong, found in review on 2026-12-17: `isEnforced` asks the token, and anyone can make a token that answers yes. See below.)
+- `firstUnenforcedToken()`: in list order, the first token with `pledgedTotal` above zero and `isEnforced` false, or the zero address. Like `isEnforced`, it never reverts for a token or hook that reverts or has no code. A token whose liens are all closed is not reported.
+
+**What it costs.** Nothing on a transfer: the rule still reads `pledgedOf` only. One more storage write in `pledge`, `increase`, `release`, `seize` and `cancel`, and once per token a new slot and a push. To be measured and recorded, not estimated.
+
+**What it does not do.** It stops nothing. It tells a monitor which token to look at; the guardian pauses, and the timelock lists the rule again or grants the role again. A lien the balance no longer covers is handled as now.
+
+**Tests, first.** `firstUnenforcedToken` is zero on a fresh agent and with every token enforced; it names a token after `setRules` drops the rule, and after the guardian revokes the agent's role; it returns to zero once that token's liens are released or cancelled, and when the rule is listed again; with two tokens it names the broken one whichever is first; it does not revert for a token whose `policy()` reverts. `pledgedTotal` is checked against the books in the existing invariant and in a fuzz test over pledge, release, seize and cancel. Planted bugs: the total not lowered in `cancel`, a token listed twice, a closed token still reported.
+
+**Interfaces.** `ILienAgent` gains `pledgedTotal` and `firstUnenforcedToken`, so its id moves from `0xcfc36324`. It is frozen under rule 4: this needs the owner's word. No other interface, token, rule or vault changes.
+
+**Not in this step.** The reconciler and post-deploy check lines, which wait for the agent's deployment part; the port to `paris`, after this merges into `main`.
+
+**The other design, not proposed.** A watcher could rebuild the token list from `LienOpened` events and call `isEnforced`, with no contract or interface change and no gas. Until the deployment part exists there is nothing to point it at, and every watcher would rebuild the same list. The on-chain view matches the fund's.
+
+**Questions.** LM1: may `ILienAgent` change as above? LM2: the on-chain view, or the off-chain watcher?
+
+### `LienAgent`'s monitor: as built (2026-12-17)
+
+The owner's word on LM1: change `ILienAgent` and build the on-chain view. Built as designed above, then changed after review (below): the agent keeps no list, and the monitor takes the issuer's.
+
+**Review (2026-12-17).** `_tokens` and `_isListed` were removed for four reasons: counterfeit token poisoning and shadowing (anyone can deploy a token that passes `isEnforced` during `pledge`, open a lien on it, and later make it fail so it reports first forever and hides real tokens), `try/catch` decode revert on malformed ABI returndata (an untrusted token or hook returning invalid ABI data reverts outside `catch`), unbounded list growth (permissionless pledges on arbitrary tokens grow the stored array without limit), and cross-token isolation (one issuer's monitor query should depend only on tokens it trusts). The owner chose Option 1, moving the token list to calldata.
+
+Storage keeps only the liens, `pledgedOf`, and `pledgedTotal` (public). `_book` raises `pledgedTotal[_token]`; `_lower` and `cancel` lower it.
+
+`firstUnenforcedToken(address[] calldata _tokens)` walks `_tokens` in the order given and returns the first token with `pledgedTotal[_listed] != 0 && !_isEnforced(_listed)`, or `address(0)`. A token whose liens are all closed is not reported. Both `isEnforced` and `firstUnenforcedToken` share `_isEnforced`: a reverting token or hook, or an address with no code, reads as not enforced without reverting, while malformed ABI returndata from an untrusted token or hook is not caught by `try/catch` (the same trusted-token decode boundary as `Fund._listsInstalledRule`: the caller passes tokens it trusts).
+
+`ILienAgent` moves from `0xcfc36324` to `0x7b20eff0` (`0xcfc36324 ^ 0xf33b74dc ^ 0x47d8f808`), pinned in `InterfaceFreeze.t.sol`. No event or error changes. `CLAUDE.md` rule 4 records the reopen.
+
+Tests, first. Twenty tests in `LienAgent_Monitor`, and `LienAgent_Invariant` asserts `pledgedTotal` against the sum of `pledgedOf` and `firstUnenforcedToken` returning `address(0)`. Monitor coverage includes `test_AnEmptyListReturnsZeroEvenWithAnUnenforcedOpenLien` (`new address[](0)` returns `address(0)` even with an open unenforced lien), `test_AFakeTokenSomeoneElsePledgedOnCannotHideTheIssuersToken` (counterfeit token isolation: a fake token passes `isEnforced` at `pledge`, drops enforcement, and does not affect or shadow the issuer's real token list), `testFuzz_PledgedTotalFollowsPledgeIncreaseReleaseSeizeAndCancel` (standalone fuzz test using `bound` across two holders over `pledge`, `increase`, `release`, `seize`, and `cancel`), plus edge-case coverage for zero-code hooks (zero address and EOA), code-cleared tokens, reverting `hasRole` and `rules`, duplicate tokens in `_tokens`, `staticcall` view checks and state-writing `policy` or `rules` targets, and partial `release` and `seize` down to the final unit. Against a temporary stub returning `address(0)`, eight tests in `LienAgent_Monitor` failed in the TDD red run before implementing `firstUnenforcedToken`.
+
+Gas (`gasleft()` around each call on the same fixture, comparing `05f49df` vs Option 1):
+
+| Call | Before (`05f49df`) | After (Option 1) | More |
+|---|---|---|---|
+| First lien on a token | 207,984 | 230,226 | 22,242 |
+| Another holder's lien | 190,884 | 196,026 | 5,142 |
+| `increase` | 85,884 | 91,001 | 5,117 |
+| `release`, part | 25,777 | 30,989 | 5,212 |
+| `seize`, part | 151,632 | 156,755 | 5,123 |
+| `cancel` | 45,656 | 50,795 | 5,139 |
+| Transfer by a pledgor | 90,382 | 90,360 | none |
+
+The first lien on a token pays once to initialize `pledgedTotal[token]` (one cold SLOAD and zero-to-nonzero SSTORE), down from 88,938 extra gas when `_tokens` and `_isListed` existed.
+
+Gates. `npx hardhat test`: 2533 passing (2298 solidity, 235 nodejs). `npx hardhat test solidity --test-profile isolated`: 2298 passing. `npm run fmt:check`, `npm run lint:sol`, `npx hardhat build`, and `npm run typecheck`: clean. `npm run slither`: 0 results. `npm run validate:upgrades`: 8 passed. Not run: Halmos (`halmos` not installed locally).
+
+**Not in this step.** The reconciler and post-deploy check lines (with the deployment part), README, SECURITY and pages (none describe `LienAgent` yet), and the port to `paris`.
+
 ## Open questions for the owner
 1. One stack per issuer, legos, and vaults that invest: no code waits on an answer. Counsel's view on P27 and the issuer's country belong to the legal work in step 5, and only a different view on P27 would reopen a contract.
 2. Credential layer: none left. On 2026-10-30 the owner confirmed decisions 11, 12, 13, 15, 16 and 17 as built (17 at the measured +8,179 gas on a transfer). Decision 14 is moot, since `IdentityRule` was removed in the cleanup. Decisions 8 and 9 are recorded in the credential section's table.
@@ -5484,3 +5540,4 @@ That the stack then runs a market at any given rate. The benchmark compares the 
 18. The docs read against the code (2026-11-27): the pages, `README.md` and `SECURITY.md` corrected, with one NatSpec sentence in `IFund` and one comment in `ignition/profiles.ts`. Open: nothing.
 19. A lien on tokens that stay with the holder (2026-11-29): `LienAgent` and `EncumbranceRule`, the row's design (a) beside the escrow. Open: whether the vaults' `maxRedeem` should know a lien (cost 3), and the steps listed as not in this one. The profile check must refuse `ExecutedOnlyRule` beside `EncumbranceRule`.
 20. A fund's count after a class dropped its rule (2026-11-29): settled, a dropped rule is final for a registered class. Open only if a recount is ever wanted: `Fund.prune`, which needs `IFund`.
+21. A monitor for the lien agent (2026-12-17): LM1 answered yes, built on-chain (LM2 not needed). Open: the reconciler and check lines with the deployment part, and the port to `paris`.
