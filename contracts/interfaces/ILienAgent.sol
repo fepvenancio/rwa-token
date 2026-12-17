@@ -253,15 +253,30 @@ interface ILienAgent {
   /**
    * @notice Whether a lien on a token holds now: the token answers `IPolicyGated` through ERC-165, its hook lists
    *         `RULE` for it, and this contract holds its `AGENT_ROLE`
-   * @dev The monitor's view. A token or a hook that reverts, or has no code, is not enforced: this answers false and
-   *      does not revert. A lien opened while this was true stays in the books when it turns false, and then binds
-   *      nobody until it is true again
+   * @dev The monitor's view. A reverting token or hook, or an address with no code, reads as not enforced without
+   *      reverting. Malformed ABI returndata from an untrusted token or hook is not caught by `try/catch` (same
+   *      boundary as `Fund._listsInstalledRule`: the caller passes tokens it trusts). A lien opened while this was true
+   *      stays in the books when it turns false, and then binds nobody until it is true again
    * @param _token The token
    * @return _enforced True if both hold
    */
   function isEnforced(
     address _token
   ) external view returns (bool _enforced);
+
+  /**
+   * @notice Walks `_tokens` in the order given and returns the first token with `pledgedTotal` above zero and
+   *         `isEnforced` false, or `address(0)`
+   * @dev The monitor's single call, over the caller's token list. A token whose liens are all closed is not reported. A
+   *      reverting token or hook, or an address with no code, reads as not enforced without reverting, while malformed
+   *      ABI returndata from an untrusted token or hook is not caught by `try/catch` (same boundary as
+   *      `Fund._listsInstalledRule`: the caller passes tokens it trusts). It stops nothing: it names the token to look at
+   * @param _tokens The tokens to check, in the order given
+   * @return _token The first unenforced token with an open lien, or `address(0)`
+   */
+  function firstUnenforcedToken(
+    address[] calldata _tokens
+  ) external view returns (address _token);
 
   /**
    * @notice How many liens were ever opened; their ids run from 1 to this
@@ -288,5 +303,15 @@ interface ILienAgent {
   function pledgedOf(
     address _token,
     address _pledgor
+  ) external view returns (uint256 _amount);
+
+  /**
+   * @notice What all holders have pledged of a token, over every lien open on it: the sum of `pledgedOf` over its
+   *         holders
+   * @param _token The token
+   * @return _amount The amount
+   */
+  function pledgedTotal(
+    address _token
   ) external view returns (uint256 _amount);
 }

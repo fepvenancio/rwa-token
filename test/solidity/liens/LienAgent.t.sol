@@ -7,6 +7,7 @@ import {IERC165} from '@openzeppelin/contracts/utils/introspection/IERC165.sol';
 import {Test} from 'forge-std/Test.sol';
 
 import {Reasons} from 'interfaces/Errors.sol';
+import {IComplianceHook} from 'interfaces/IComplianceHook.sol';
 import {IComplianceRule} from 'interfaces/IComplianceRule.sol';
 import {ICredentialRegistry} from 'interfaces/ICredentialRegistry.sol';
 import {IERC7943Fungible} from 'interfaces/IERC7943Fungible.sol';
@@ -43,6 +44,7 @@ contract ReenteringLienToken {
   uint256 internal _lienId;
   uint256 internal _again;
   bool internal _refuses;
+  bool internal _unenforced;
 
   constructor(
     LienAgent _agent
@@ -64,6 +66,11 @@ contract ReenteringLienToken {
   /// @notice Makes `forcedTransfer` answer false and move nothing
   function refuse() external {
     _refuses = true;
+  }
+
+  /// @notice Flips enforcement off so `isEnforced` becomes false without mock cheatcodes
+  function dropEnforcement() external {
+    _unenforced = true;
   }
 
   function forcedTransfer(
@@ -110,6 +117,70 @@ contract ReenteringLienToken {
     uint256
   ) external pure returns (bool _ok, bytes32 _reason) {
     (_ok, _reason) = (true, Reasons.TRANSFER_OK);
+  }
+
+  function hasRole(
+    bytes32,
+    address
+  ) external view returns (bool _has) {
+    _has = !_unenforced;
+  }
+
+  function supportsInterface(
+    bytes4 _interfaceId
+  ) external pure returns (bool _supported) {
+    _supported = _interfaceId == type(IPolicyGated).interfaceId || _interfaceId == type(IERC165).interfaceId;
+  }
+}
+
+/**
+ * @notice A token and hook whose `policy` and `rules` views can be flipped to write storage so `staticcall` rejects
+ *         them
+ */
+contract WritingMonitorTarget {
+  LienAgent internal immutable _AGENT;
+  uint256 public writes;
+  bool public writeOnPolicy;
+  bool public writeOnRules;
+
+  constructor(
+    LienAgent _agent
+  ) {
+    _AGENT = _agent;
+  }
+
+  /// @notice Enables storage writes inside `policy` or `rules`
+  function setWriteFlags(
+    bool _onPolicy,
+    bool _onRules
+  ) external {
+    writeOnPolicy = _onPolicy;
+    writeOnRules = _onRules;
+  }
+
+  function policy() external returns (address _hook) {
+    if (writeOnPolicy) ++writes;
+    _hook = address(this);
+  }
+
+  function rules(
+    address
+  ) external returns (IComplianceRule[] memory _list) {
+    if (writeOnRules) ++writes;
+    _list = new IComplianceRule[](1);
+    _list[0] = _AGENT.RULE();
+  }
+
+  function balanceOf(
+    address
+  ) external pure returns (uint256 _balance) {
+    _balance = 1000;
+  }
+
+  function canSend(
+    address
+  ) external pure returns (bool _allowed) {
+    _allowed = true;
   }
 
   function hasRole(
@@ -1218,7 +1289,6 @@ contract LienAgent_FundClass is LienAgentTest {
   }
 }
 
-/// @notice Calls the lien agent and the token at random, as three holders, the token's agent and its burner
 /// @notice A seizure on a token with a minimum position: the forced transfer's exemption from it opens nothing
 contract LienAgent_MinPosition is LienAgentTest {
   uint256 internal constant _MIN = 100e18;
@@ -1329,6 +1399,363 @@ contract LienAgent_ExecutedOnly is LienAgentTest {
   }
 }
 
+/// @notice The monitor's view: the first token whose liens bind nobody, and each token's pledged total
+contract LienAgent_Monitor is LienAgentTest {
+  IComplianceRule[] internal _withoutRule;
+
+  function setUp() public override {
+    super.setUp();
+    _withoutRule.push(_rule);
+    _withoutRule.push(_restriction);
+  }
+
+  function _oneToken(
+    address _target
+  ) internal pure returns (address[] memory _list) {
+    _list = new address[](1);
+    _list[0] = _target;
+  }
+
+  function _twoTokens(
+    address _first,
+    address _second
+  ) internal pure returns (address[] memory _list) {
+    _list = new address[](2);
+    _list[0] = _first;
+    _list[1] = _second;
+  }
+
+  function test_NoTokenIsReportedOnAFreshAgentOrWhileEveryTokenIsEnforced() public {
+    address[] memory _list = _oneToken(address(_token));
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+    assertEq(_liens.pledgedTotal(address(_token)), 0);
+    _pledge(_lenderOne, 400e18);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+    assertEq(_liens.pledgedTotal(address(_token)), 400e18);
+  }
+
+  function test_ATokenThatDropsTheRuleIsReportedUntilItListsItAgain() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token));
+    _hook.setRules(address(_token), _rules);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+  }
+
+  function test_ATokenWhoseRoleTheGuardianTakesIsReportedUntilItIsGrantedAgain() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+    vm.prank(_guardian);
+    _token.revokeRole(_AGENT_ROLE, address(_liens));
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token));
+    _token.grantRole(_AGENT_ROLE, address(_liens));
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+  }
+
+  function test_ATokenWhoseLiensAreAllClosedIsNotReported() public {
+    address[] memory _list = _oneToken(address(_token));
+    uint256 _one = _pledge(_lenderOne, 400e18);
+    uint256 _two = _pledge(_lenderTwo, 100e18);
+    _hook.setRules(address(_token), _withoutRule);
+
+    vm.prank(_lenderOne);
+    _liens.release(_one, 400e18);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'one lien left');
+    vm.prank(_agent);
+    _liens.cancel(_two);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0), 'none left');
+    assertEq(_liens.pledgedTotal(address(_token)), 0);
+  }
+
+  function test_ASeizureThatEmptiesTheLastLienClearsTheReport() public {
+    address[] memory _list = _oneToken(address(_token));
+    uint256 _one = _pledge(_lenderOne, 400e18);
+    _hook.setRules(address(_token), _withoutRule);
+    // The agent still holds the role, so the lender can still take what its lien holds.
+    vm.prank(_lenderOne);
+    _liens.seize(_one, 400e18);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+    assertEq(_token.balanceOf(_lenderOne), 400e18);
+  }
+
+  function test_TheBrokenTokenIsNamedWhicheverIsFirst() public {
+    GatedToken _second = _newToken('gNOTE', _rules);
+    _second.grantRole(_AGENT_ROLE, address(_liens));
+    _second.mint(_alice, _HELD);
+    _pledge(_lenderOne, 400e18);
+    vm.prank(_alice);
+    _liens.pledge(address(_second), 300e18, _lenderTwo);
+    address[] memory _list = _twoTokens(address(_token), address(_second));
+
+    _hook.setRules(address(_second), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_second), 'the second');
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'the first, first in the list');
+    _hook.setRules(address(_token), _rules);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_second), 'the second again');
+    _hook.setRules(address(_second), _rules);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0), 'neither');
+  }
+
+  function test_ATokenThatRevertsIsReportedAndNothingReverts() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+    vm.mockCallRevert(address(_token), abi.encodeCall(IERC8473.policy, ()), 'broken');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token));
+  }
+
+  function test_ThePledgedTotalFollowsEveryChange() public {
+    _token.mint(_bob, _HELD);
+    uint256 _one = _pledge(_lenderOne, 400e18);
+    vm.prank(_bob);
+    uint256 _two = _liens.pledge(address(_token), 200e18, _lenderTwo);
+    assertEq(_liens.pledgedTotal(address(_token)), 600e18, 'two holders');
+
+    vm.prank(_alice);
+    _liens.increase(_one, 50e18);
+    assertEq(_liens.pledgedTotal(address(_token)), 650e18, 'increase');
+    vm.prank(_lenderOne);
+    _liens.release(_one, 150e18);
+    assertEq(_liens.pledgedTotal(address(_token)), 500e18, 'release');
+    vm.prank(_lenderOne);
+    _liens.seize(_one, 100e18);
+    assertEq(_liens.pledgedTotal(address(_token)), 400e18, 'seize');
+    vm.prank(_agent);
+    _liens.cancel(_two);
+    assertEq(_liens.pledgedTotal(address(_token)), 200e18, 'cancel');
+    assertEq(_liens.pledgedTotal(address(_token)), _liens.pledgedOf(address(_token), _alice));
+  }
+
+  function test_TheListGivenDecidesTheOrder() public {
+    GatedToken _second = _newToken('gNOTE', _rules);
+    _second.grantRole(_AGENT_ROLE, address(_liens));
+    _second.mint(_alice, _HELD);
+    _pledge(_lenderOne, 400e18);
+    vm.prank(_alice);
+    _liens.pledge(address(_second), 300e18, _lenderTwo);
+    _hook.setRules(address(_token), _withoutRule);
+    _hook.setRules(address(_second), _withoutRule);
+
+    address[] memory _reversed = _twoTokens(address(_second), address(_token));
+    assertEq(_liens.firstUnenforcedToken(_reversed), address(_second), 'the second, first in this list');
+    assertEq(_liens.firstUnenforcedToken(new address[](0)), address(0), 'an empty list');
+  }
+
+  function test_AnEmptyListReturnsZeroEvenWithAnUnenforcedOpenLien() public {
+    _pledge(_lenderOne, 400e18);
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(new address[](0)), address(0));
+    assertEq(_liens.firstUnenforcedToken(_oneToken(address(_token))), address(_token));
+  }
+
+  function test_ATokenLeftOutOfTheListIsNotReported() public {
+    _pledge(_lenderOne, 400e18);
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_oneToken(address(_bob))), address(0));
+  }
+
+  function test_ATokenInTheListWithNoLienIsNotReported() public {
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_oneToken(address(_token))), address(0));
+  }
+
+  function test_AFakeTokenSomeoneElsePledgedOnCannotHideTheIssuersToken() public {
+    // Anyone can open a lien on a token of its own making, and then make that token stop answering or drop enforcement.
+    ReenteringLienToken _fake = new ReenteringLienToken(_liens);
+    assertTrue(_liens.isEnforced(address(_fake)), 'fake is enforced at pledge');
+    vm.prank(_bob);
+    _liens.pledge(address(_fake), 1, _lenderTwo);
+    _fake.dropEnforcement();
+    assertFalse(_liens.isEnforced(address(_fake)), 'fake dropped enforcement');
+
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0), 'the issuer is enforced');
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'and its broken token is named');
+  }
+
+  function testFuzz_PledgedTotalFollowsPledgeIncreaseReleaseSeizeAndCancel(
+    uint256 _alicePledge,
+    uint256 _bobPledge,
+    uint256 _increaseAmt,
+    uint256 _releaseAmt,
+    uint256 _seizeAmt
+  ) public {
+    _token.mint(_bob, _HELD);
+    _alicePledge = bound(_alicePledge, 1, _HELD - 2);
+    _bobPledge = bound(_bobPledge, 1, _HELD);
+
+    vm.prank(_alice);
+    uint256 _one = _liens.pledge(address(_token), _alicePledge, _lenderOne);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after alice pledge'
+    );
+
+    vm.prank(_bob);
+    uint256 _two = _liens.pledge(address(_token), _bobPledge, _lenderTwo);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after bob pledge'
+    );
+
+    _increaseAmt = bound(_increaseAmt, 1, _HELD - _alicePledge);
+    vm.prank(_alice);
+    _liens.increase(_one, _increaseAmt);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after increase'
+    );
+
+    uint256 _afterIncrease = _alicePledge + _increaseAmt;
+    _releaseAmt = bound(_releaseAmt, 1, _afterIncrease - 1);
+    vm.prank(_lenderOne);
+    _liens.release(_one, _releaseAmt);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after release'
+    );
+
+    _seizeAmt = bound(_seizeAmt, 1, _afterIncrease - _releaseAmt);
+    vm.prank(_lenderOne);
+    _liens.seize(_one, _seizeAmt);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after seize'
+    );
+
+    vm.prank(_agent);
+    _liens.cancel(_two);
+    assertEq(
+      _liens.pledgedTotal(address(_token)),
+      _liens.pledgedOf(address(_token), _alice) + _liens.pledgedOf(address(_token), _bob),
+      'after cancel'
+    );
+  }
+
+  function test_AZeroCodeHookReportsTokenWithoutReverting() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+
+    vm.mockCall(address(_token), abi.encodeCall(IERC8473.policy, ()), abi.encode(address(0)));
+    assertFalse(_liens.isEnforced(address(_token)), 'zero address hook');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'reported for zero hook');
+
+    vm.mockCall(address(_token), abi.encodeCall(IERC8473.policy, ()), abi.encode(_bob));
+    assertFalse(_liens.isEnforced(address(_token)), 'eoa hook');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'reported for eoa hook');
+  }
+
+  function test_ACodeClearedTokenReportsWithoutReverting() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+    vm.etch(address(_token), '');
+    assertFalse(_liens.isEnforced(address(_token)));
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token));
+  }
+
+  function test_RevertingHasRoleOrRulesReportsTokenWithoutReverting() public {
+    address[] memory _list = _oneToken(address(_token));
+    _pledge(_lenderOne, 400e18);
+
+    vm.mockCallRevert(address(_token), abi.encodeCall(IAccessControl.hasRole, (_AGENT_ROLE, address(_liens))), 'role');
+    assertFalse(_liens.isEnforced(address(_token)), 'hasRole revert');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'reported on hasRole revert');
+
+    vm.clearMockedCalls();
+    assertTrue(_liens.isEnforced(address(_token)));
+    assertEq(_liens.firstUnenforcedToken(_list), address(0));
+
+    vm.mockCallRevert(address(_hook), abi.encodeCall(IComplianceHook.rules, (address(_token))), 'rules');
+    assertFalse(_liens.isEnforced(address(_token)), 'rules revert');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'reported on rules revert');
+  }
+
+  function test_DuplicateTokensInListReturnExpectedAnswer() public {
+    GatedToken _second = _newToken('gNOTE', _rules);
+    _second.grantRole(_AGENT_ROLE, address(_liens));
+    _second.mint(_alice, _HELD);
+    _pledge(_lenderOne, 400e18);
+    vm.prank(_alice);
+    _liens.pledge(address(_second), 300e18, _lenderTwo);
+
+    address[] memory _dupSame = _twoTokens(address(_token), address(_token));
+    address[] memory _dupMixed = new address[](3);
+    (_dupMixed[0], _dupMixed[1], _dupMixed[2]) = (address(_token), address(_second), address(_token));
+
+    assertEq(_liens.firstUnenforcedToken(_dupSame), address(0), 'enforced duplicate');
+    assertEq(_liens.firstUnenforcedToken(_dupMixed), address(0), 'enforced mixed');
+
+    _hook.setRules(address(_second), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_dupMixed), address(_second), 'broken in middle');
+
+    _hook.setRules(address(_token), _withoutRule);
+    assertEq(_liens.firstUnenforcedToken(_dupSame), address(_token), 'broken duplicate');
+    assertEq(_liens.firstUnenforcedToken(_dupMixed), address(_token), 'first broken wins');
+  }
+
+  function test_StaticcallViewAndStateWritingTokenOrHook() public {
+    WritingMonitorTarget _target = new WritingMonitorTarget(_liens);
+    vm.prank(_bob);
+    _liens.pledge(address(_target), 1, _lenderTwo);
+
+    address[] memory _list = _oneToken(address(_target));
+    (bool _okEnforced, bytes memory _dataEnforced) =
+      address(_liens).staticcall(abi.encodeCall(ILienAgent.isEnforced, (address(_target))));
+    assertTrue(_okEnforced, 'isEnforced staticcall ok');
+    assertTrue(abi.decode(_dataEnforced, (bool)), 'target enforced');
+
+    (bool _okMonitor, bytes memory _dataMonitor) =
+      address(_liens).staticcall(abi.encodeCall(ILienAgent.firstUnenforcedToken, (_list)));
+    assertTrue(_okMonitor, 'firstUnenforcedToken staticcall ok');
+    assertEq(abi.decode(_dataMonitor, (address)), address(0), 'none broken');
+
+    _target.setWriteFlags(true, false);
+    assertFalse(_liens.isEnforced(address(_target)), 'policy write caught');
+    assertEq(_liens.firstUnenforcedToken(_list), address(_target), 'reported on policy write');
+    assertEq(_target.writes(), 0, 'policy write reverted');
+
+    _target.setWriteFlags(false, true);
+    (_okEnforced, _dataEnforced) = address(_liens).staticcall(abi.encodeCall(ILienAgent.isEnforced, (address(_target))));
+    assertTrue(_okEnforced, 'isEnforced staticcall ok on rules write');
+    assertFalse(abi.decode(_dataEnforced, (bool)), 'rules write caught');
+
+    (_okMonitor, _dataMonitor) = address(_liens).staticcall(abi.encodeCall(ILienAgent.firstUnenforcedToken, (_list)));
+    assertTrue(_okMonitor, 'firstUnenforcedToken staticcall ok on rules write');
+    assertEq(abi.decode(_dataMonitor, (address)), address(_target), 'reported on rules write');
+    assertEq(_target.writes(), 0, 'rules write reverted');
+  }
+
+  function test_PartialReleaseAndSeizeKeepReportingUntilFinalUnit() public {
+    address[] memory _list = _oneToken(address(_token));
+    uint256 _one = _pledge(_lenderOne, 400e18);
+    _hook.setRules(address(_token), _withoutRule);
+
+    vm.prank(_lenderOne);
+    _liens.release(_one, 150e18);
+    assertEq(_liens.pledgedTotal(address(_token)), 250e18);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'after partial release');
+
+    vm.prank(_lenderOne);
+    _liens.seize(_one, 250e18 - 1);
+    assertEq(_liens.pledgedTotal(address(_token)), 1);
+    assertEq(_liens.firstUnenforcedToken(_list), address(_token), 'one unit left');
+
+    vm.prank(_lenderOne);
+    _liens.release(_one, 1);
+    assertEq(_liens.pledgedTotal(address(_token)), 0);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0), 'cleared on final unit');
+  }
+}
+
+/// @notice Calls the lien agent and the token at random, as three holders, the token's agent and its burner
 /// @dev Every call is tried and may be refused: the handler offers amounts one above what is allowed, and ids one past
 ///      the last. `executed` counts the calls that went through, and the test's `afterInvariant` asserts that each
 ///      kind did in every run, so a change that turned one into a silent no-op would fail
@@ -1511,11 +1938,17 @@ contract LienAgent_Invariant is LienAgentTest {
       }
     }
     uint256 _held;
+    uint256 _total;
     for (uint256 _i; _i < 3; ++_i) {
+      _total += _perPledgor[_i];
       assertEq(_liens.pledgedOf(address(_token), _actors[_i]), _perPledgor[_i], 'the total is the sum of the liens');
       assertGe(_token.balanceOf(_actors[_i]), _perPledgor[_i], 'the balance covers the pledged total');
       _held += _token.balanceOf(_actors[_i]);
     }
+    assertEq(_liens.pledgedTotal(address(_token)), _total, 'the token total is the sum of the holders');
+    address[] memory _list = new address[](1);
+    _list[0] = address(_token);
+    assertEq(_liens.firstUnenforcedToken(_list), address(0), 'the token stays enforced');
     assertEq(_token.balanceOf(address(_liens)), 0);
     assertEq(_held, 3 * _HELD - _handler.burned());
     assertEq(_token.totalSupply(), 3 * _HELD - _handler.burned());
